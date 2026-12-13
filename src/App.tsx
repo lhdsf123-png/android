@@ -1,0 +1,1494 @@
+import { useState, useEffect } from 'react';
+import {
+  Smartphone,
+  BatteryCharging,
+  Plug,
+  ShieldCheck,
+  Headphones,
+  Wrench,
+  Search,
+  Lock,
+  Plus,
+  Minus,
+  Trash2,
+  Edit3,
+  MessageCircle,
+  Camera,
+  CheckCircle2,
+  Clock,
+  Award,
+  X,
+  ShoppingCart,
+  FileText,
+} from 'lucide-react';
+
+interface Product {
+  id: number | string;
+  name: string;
+  description: string;
+  price: number | string;
+  category: string;
+  condition: string;
+  compatible_model: string;
+  image_url: string;
+  in_stock: boolean;
+}
+
+interface CartItem {
+  product: Product;
+  quantity: number;
+}
+
+const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const WHATSAPP_NUMBER = '5564992516779';
+
+const CATEGORIES = [
+  { id: 'todos', label: 'Todos' },
+  { id: 'aparelhos', label: 'Aparelhos' },
+  { id: 'capinhas', label: 'Capinhas & Películas' },
+  { id: 'carregadores', label: 'Carregadores & Cabos' },
+  { id: 'fones', label: 'Fones' },
+  { id: 'acessorios', label: 'Acessórios em Geral' },
+];
+
+const SERVICES = [
+  { name: 'Troca de Tela', icon: Smartphone, filterCategory: null },
+  { name: 'Troca de Bateria', icon: BatteryCharging, filterCategory: null },
+  { name: 'Conector de Carga', icon: Plug, filterCategory: null },
+  { name: 'Troca de Vidro', icon: ShieldCheck, filterCategory: null },
+  { name: 'Capinhas e Películas', icon: Smartphone, filterCategory: 'capinhas' },
+  { name: 'Acessórios em Geral', icon: Headphones, filterCategory: 'acessorios' },
+];
+
+function compressImageToBase64(file: File, maxWidth = 900): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Falha ao ler imagem'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Imagem inválida'));
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / img.width);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(reader.result as string);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function App() {
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [apiStatusError, setApiStatusError] = useState('');
+
+  const [selectedCategory, setSelectedCategory] = useState('todos');
+  const [selectedCondition, setSelectedCondition] = useState('Todos');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [showCartDrawer, setShowCartDrawer] = useState(false);
+  const [customerName, setCustomerName] = useState('');
+  const [cartNotice, setCartNotice] = useState('');
+  const [sendingOrderPdf, setSendingOrderPdf] = useState(false);
+
+  const [showAdminModal, setShowAdminModal] = useState(false);
+
+  const [editingId, setEditingId] = useState<number | string | null>(null);
+  const [formName, setFormName] = useState('');
+  const [formDescription, setFormDescription] = useState('');
+  const [formPrice, setFormPrice] = useState('');
+  const [formCategory, setFormCategory] = useState('aparelhos');
+  const [formCondition, setFormCondition] = useState('Novo');
+  const [formModel, setFormModel] = useState('');
+  const [formImageUrl, setFormImageUrl] = useState('');
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [savingProduct, setSavingProduct] = useState(false);
+  const [formFeedback, setFormFeedback] = useState('');
+
+  useEffect(() => {
+    fetchProducts();
+  }, []);
+
+  const fetchProducts = async () => {
+    setLoading(true);
+    setApiStatusError('');
+    if (!API_URL) {
+      setProducts([]);
+      setApiStatusError('VITE_API_URL não configurada.');
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 12000);
+
+    try {
+      const response = await fetch(`${API_URL}/api/products`, {
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error('Falha ao carregar API');
+      const data: Product[] = await response.json();
+      setProducts(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Erro ao conectar na API:', err);
+      setApiStatusError(`Não foi possível conectar em ${API_URL}`);
+      setProducts([]);
+    } finally {
+      window.clearTimeout(timeoutId);
+      setLoading(false);
+    }
+  };
+
+  const formatCurrency = (value: number | string) =>
+    Number(value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+  const openWhatsApp = (message: string) => {
+    const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
+    window.open(url, '_blank');
+  };
+
+  const addToCart = (product: Product) => {
+    if (!product.in_stock) return;
+    setCart((prev) => {
+      const existing = prev.find((item) => item.product.id === product.id);
+      if (existing) {
+        return prev.map((item) =>
+          item.product.id === product.id
+            ? { ...item, quantity: item.quantity + 1 }
+            : item
+        );
+      }
+      return [...prev, { product, quantity: 1 }];
+    });
+    setCartNotice('');
+    setShowCartDrawer(true);
+  };
+
+  const updateCartQuantity = (productId: number | string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((item) =>
+          item.product.id === productId
+            ? { ...item, quantity: item.quantity + delta }
+            : item
+        )
+        .filter((item) => item.quantity > 0)
+    );
+  };
+
+  const removeFromCart = (productId: number | string) => {
+    setCart((prev) => prev.filter((item) => item.product.id !== productId));
+  };
+
+  const totalCartItems = cart.reduce((acc, item) => acc + item.quantity, 0);
+  const totalCartValue = cart.reduce(
+    (acc, item) => acc + Number(item.product.price) * item.quantity,
+    0
+  );
+
+  const handleCheckoutCart = async () => {
+    if (cart.length === 0) return;
+
+    if (!API_URL) {
+      setCartNotice('Configure VITE_API_URL para enviar o PDF automaticamente pela API.');
+      return;
+    }
+
+    setSendingOrderPdf(true);
+    setCartNotice('');
+
+    try {
+      const response = await fetch(`${API_URL}/api/orders/send-pdf`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: customerName.trim(),
+          items: cart.map(({ product, quantity }) => ({
+            name: product.name,
+            price: Number(product.price),
+            quantity,
+          })),
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setCartNotice(data.error || 'Não foi possível enviar o comprovante em PDF.');
+        return;
+      }
+
+      setCart([]);
+      setCustomerName('');
+      setCartNotice(
+        `Comprovante em PDF (${data.orderCode}) enviado automaticamente para o WhatsApp do vendedor!`
+      );
+    } catch (err) {
+      console.error(err);
+      setCartNotice('Erro de conexão ao enviar o PDF para o servidor.');
+    } finally {
+      setSendingOrderPdf(false);
+    }
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setFormName('');
+    setFormDescription('');
+    setFormPrice('');
+    setFormCategory('aparelhos');
+    setFormCondition('Novo');
+    setFormModel('');
+    setFormImageUrl('');
+    setImageFile(null);
+  };
+
+  const handleEditClick = (product: Product) => {
+    setEditingId(product.id);
+    setFormName(product.name);
+    setFormDescription(product.description || '');
+    setFormPrice(String(product.price));
+    setFormCategory(product.category);
+    setFormCondition(product.condition || 'Novo');
+    setFormModel(product.compatible_model || '');
+    setFormImageUrl(product.image_url || '');
+    setImageFile(null);
+    setFormFeedback('');
+    setShowAdminModal(true);
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!API_URL) {
+      setFormFeedback('Configure VITE_API_URL antes de salvar.');
+      return;
+    }
+    if (!formName.trim() || !formPrice) return;
+
+    setSavingProduct(true);
+    setFormFeedback('');
+
+    try {
+      let finalImageUrl = formImageUrl.trim();
+      if (imageFile) {
+        finalImageUrl = await compressImageToBase64(imageFile);
+      }
+
+      const payload = {
+        name: formName.trim(),
+        description: formDescription.trim(),
+        price: parseFloat(formPrice.replace(',', '.')),
+        category: formCategory,
+        condition: formCondition,
+        compatible_model: formModel.trim(),
+        image_url: finalImageUrl,
+      };
+
+      const isEditingRealProduct = editingId !== null;
+      const endpoint = isEditingRealProduct
+        ? `${API_URL}/api/products/${editingId}`
+        : `${API_URL}/api/products`;
+
+      const response = await fetch(endpoint, {
+        method: isEditingRealProduct ? 'PUT' : 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || 'Erro ao salvar produto no servidor.');
+      }
+
+      resetForm();
+      setFormFeedback('Produto salvo com sucesso no banco Neon!');
+      await fetchProducts();
+    } catch (err) {
+      console.error(err);
+      setFormFeedback(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível salvar o produto. Verifique se a API está rodando.'
+      );
+    } finally {
+      setSavingProduct(false);
+    }
+  };
+
+  const handleToggleStock = async (product: Product) => {
+    if (!API_URL) return;
+
+    try {
+      await fetch(`${API_URL}/api/products/${product.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ in_stock: !product.in_stock }),
+      });
+
+      await fetchProducts();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeleteProduct = async (product: Product) => {
+    if (!API_URL) return;
+    if (!window.confirm(`Excluir "${product.name}"?`)) return;
+
+    try {
+      await fetch(`${API_URL}/api/products/${product.id}`, {
+        method: 'DELETE',
+      });
+
+      await fetchProducts();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const filteredProducts = products.filter((product) => {
+    const matchCategory = selectedCategory === 'todos' || product.category === selectedCategory;
+    const matchCondition =
+      selectedCondition === 'Todos' ||
+      product.condition?.toLowerCase() === selectedCondition.toLowerCase();
+    const query = searchTerm.toLowerCase();
+    const matchSearch =
+      product.name.toLowerCase().includes(query) ||
+      (product.compatible_model || '').toLowerCase().includes(query) ||
+      (product.description || '').toLowerCase().includes(query);
+
+    return matchCategory && matchCondition && matchSearch;
+  });
+
+  return (
+    <div
+      style={{
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        backgroundImage: `linear-gradient(rgba(3, 6, 15, 0.68), rgba(3, 6, 15, 0.80)), url('/fundo-neon.jpeg')`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+        backgroundAttachment: 'fixed',
+        backgroundRepeat: 'no-repeat',
+        backgroundColor: '#03060f',
+      }}
+    >
+      <header
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 40,
+          backgroundColor: 'rgba(5, 8, 20, 0.88)',
+          backdropFilter: 'blur(12px)',
+          borderBottom: '1px solid rgba(0, 140, 255, 0.3)',
+        }}
+      >
+        <div
+          style={{
+            maxWidth: '1160px',
+            margin: '0 auto',
+            padding: '14px 20px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div
+              style={{
+                padding: '6px 12px',
+                borderRadius: '10px',
+                border: '1px solid var(--neon-cyan)',
+                boxShadow: '0 0 14px rgba(0, 198, 255, 0.45)',
+                fontWeight: 900,
+                fontSize: '18px',
+                letterSpacing: '1px',
+              }}
+            >
+              <span style={{ color: '#e2e8f0' }}>GN</span>{' '}
+              <span style={{ color: 'var(--neon-cyan)' }}>THEC</span>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setCartNotice('');
+                setShowCartDrawer(true);
+              }}
+              style={{
+                position: 'relative',
+                background: 'rgba(11, 18, 36, 0.9)',
+                border: '1px solid var(--neon-cyan)',
+                color: '#fff',
+                borderRadius: '999px',
+                padding: '8px 14px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontSize: '13px',
+                fontWeight: 700,
+                boxShadow: '0 0 12px rgba(0, 198, 255, 0.28)',
+              }}
+            >
+              <ShoppingCart size={16} color="#00c6ff" />
+              Carrinho
+              {totalCartItems > 0 && (
+                <span
+                  style={{
+                    backgroundColor: 'var(--neon-cyan)',
+                    color: '#03060f',
+                    borderRadius: '999px',
+                    padding: '1px 7px',
+                    fontSize: '11px',
+                    fontWeight: 900,
+                  }}
+                >
+                  {totalCartItems}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                openWhatsApp('Olá! Vim pelo site da GN THEC e gostaria de fazer um orçamento.')
+              }
+              className="whatsapp-button"
+              style={{ padding: '8px 14px', fontSize: '13px' }}
+            >
+              <MessageCircle size={16} />
+              Orçamento
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFormFeedback('');
+                setShowAdminModal(true);
+              }}
+              title="Painel de Teste"
+              style={{
+                background: 'rgba(11, 18, 36, 0.9)',
+                border: '1px solid rgba(0, 140, 255, 0.4)',
+                color: 'var(--neon-cyan)',
+                borderRadius: '999px',
+                padding: '8px 12px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontSize: '13px',
+                fontWeight: 600,
+              }}
+            >
+              <Lock size={15} />
+              Painel
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <section
+        style={{
+          maxWidth: '1160px',
+          width: '100%',
+          margin: '0 auto',
+          padding: '44px 20px 28px',
+          textAlign: 'center',
+        }}
+      >
+        <div
+          style={{
+            display: 'inline-block',
+            padding: '5px 14px',
+            borderRadius: '999px',
+            border: '1px solid rgba(0, 198, 255, 0.45)',
+            backgroundColor: 'rgba(0, 123, 255, 0.12)',
+            color: 'var(--neon-cyan)',
+            fontSize: '12px',
+            fontWeight: 700,
+            letterSpacing: '1.5px',
+            textTransform: 'uppercase',
+            marginBottom: '16px',
+          }}
+        >
+          Assistência Técnica Especializada
+        </div>
+
+        <h1
+          style={{
+            fontSize: 'clamp(36px, 7vw, 62px)',
+            fontWeight: 900,
+            letterSpacing: '2px',
+            lineHeight: 1.05,
+            textShadow: '0 0 28px rgba(0, 149, 255, 0.6)',
+            marginBottom: '10px',
+          }}
+        >
+          <span style={{ color: '#f8fafc' }}>GN </span>
+          <span style={{ color: 'var(--neon-cyan)' }}>THEC</span>
+        </h1>
+
+        <p
+          style={{
+            fontSize: '18px',
+            color: '#cbd5e1',
+            maxWidth: '580px',
+            margin: '0 auto 28px',
+          }}
+        >
+          Seu celular em boas mãos! Aparelhos revisados, acessórios selecionados e manutenção rápida com garantia.
+        </p>
+
+        <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+          <a href="#vitrine" className="neon-button" style={{ textDecoration: 'none' }}>
+            Ver Produtos Disponíveis
+          </a>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+            gap: '12px',
+            marginTop: '38px',
+          }}
+        >
+          {SERVICES.map((service) => {
+            const Icon = service.icon;
+            return (
+              <button
+                key={service.name}
+                type="button"
+                onClick={() => {
+                  if (service.filterCategory) {
+                    setSelectedCategory(service.filterCategory);
+                  } else {
+                    setSearchTerm(service.name);
+                  }
+                  document.getElementById('vitrine')?.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="neon-card"
+                style={{
+                  padding: '16px 12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '10px',
+                  color: '#fff',
+                  cursor: 'pointer',
+                }}
+              >
+                <div
+                  style={{
+                    width: '44px',
+                    height: '44px',
+                    borderRadius: '12px',
+                    border: '1px solid var(--neon-cyan)',
+                    boxShadow: '0 0 12px rgba(0, 198, 255, 0.35)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'var(--neon-cyan)',
+                    backgroundColor: 'rgba(0, 123, 255, 0.12)',
+                  }}
+                >
+                  <Icon size={22} />
+                </div>
+                <span style={{ fontSize: '13px', fontWeight: 700, textAlign: 'center' }}>
+                  {service.name}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <main
+        id="vitrine"
+        style={{
+          maxWidth: '1160px',
+          width: '100%',
+          margin: '0 auto',
+          padding: '24px 20px 60px',
+          flex: 1,
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '14px',
+            marginBottom: '26px',
+          }}
+        >
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <div style={{ position: 'relative', flex: '1 1 260px' }}>
+              <Search
+                size={18}
+                style={{
+                  position: 'absolute',
+                  left: '12px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--neon-cyan)',
+                }}
+              />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Buscar aparelho, modelo, capinha, cabo..."
+                className="neon-input"
+                style={{ paddingLeft: '38px' }}
+              />
+            </div>
+
+            <select
+              value={selectedCondition}
+              onChange={(e) => setSelectedCondition(e.target.value)}
+              className="neon-input"
+              style={{ width: 'auto', minWidth: '150px', cursor: 'pointer' }}
+            >
+              <option value="Todos">Condição: Todas</option>
+              <option value="Novo">Novo</option>
+              <option value="Seminovo">Seminovo</option>
+              <option value="Vitrine">Vitrine</option>
+            </select>
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`neon-pill ${selectedCategory === cat.id ? 'active' : ''}`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {apiStatusError && (
+          <div
+            style={{
+              marginBottom: '16px',
+              padding: '12px 16px',
+              borderRadius: '10px',
+              border: '1px solid rgba(248, 113, 113, 0.5)',
+              backgroundColor: 'rgba(127, 29, 29, 0.25)',
+              color: '#fca5a5',
+              fontSize: '13px',
+            }}
+          >
+            {apiStatusError}
+          </div>
+        )}
+
+        {loading ? (
+          <p style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '40px 0' }}>
+            Carregando vitrine...
+          </p>
+        ) : filteredProducts.length === 0 ? (
+          <div
+            className="neon-card"
+            style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--text-muted)' }}
+          >
+            {products.length === 0
+              ? 'Nenhum produto cadastrado ainda. Clique em Painel no topo para adicionar o primeiro!'
+              : 'Nenhum produto encontrado com esses filtros.'}
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
+              gap: '20px',
+            }}
+          >
+            {filteredProducts.map((product) => (
+              <article
+                key={product.id}
+                className="neon-card"
+                style={{
+                  overflow: 'hidden',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  opacity: product.in_stock ? 1 : 0.65,
+                }}
+              >
+                <div
+                  onClick={() => setSelectedProduct(product)}
+                  style={{
+                    position: 'relative',
+                    height: '220px',
+                    backgroundColor: '#070b18',
+                    cursor: 'pointer',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <img
+                    src={
+                      product.image_url ||
+                      'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&w=800&q=80'
+                    }
+                    alt={product.name}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: '10px',
+                      left: '10px',
+                      backgroundColor: 'rgba(5, 8, 20, 0.85)',
+                      border: '1px solid var(--neon-cyan)',
+                      color: 'var(--neon-cyan)',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      padding: '4px 10px',
+                      borderRadius: '999px',
+                    }}
+                  >
+                    {product.condition}
+                  </span>
+
+                  {!product.in_stock && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        backgroundColor: 'rgba(5, 8, 20, 0.78)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontWeight: 900,
+                        letterSpacing: '2px',
+                        color: '#f87171',
+                        fontSize: '18px',
+                      }}
+                    >
+                      VENDIDO
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    padding: '16px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    flex: 1,
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                  }}
+                >
+                  <div>
+                    {product.compatible_model && (
+                      <span style={{ fontSize: '12px', color: 'var(--neon-cyan)', fontWeight: 600 }}>
+                        {product.compatible_model}
+                      </span>
+                    )}
+                    <h3
+                      onClick={() => setSelectedProduct(product)}
+                      style={{
+                        fontSize: '17px',
+                        margin: '4px 0 6px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {product.name}
+                    </h3>
+                    <p
+                      style={{
+                        fontSize: '13px',
+                        color: 'var(--text-muted)',
+                        lineHeight: 1.4,
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {product.description}
+                    </p>
+                  </div>
+
+                  <div>
+                    <div
+                      style={{
+                        fontSize: '22px',
+                        fontWeight: 900,
+                        color: '#ffffff',
+                        textShadow: '0 0 12px rgba(0, 198, 255, 0.45)',
+                        marginBottom: '12px',
+                      }}
+                    >
+                      {formatCurrency(product.price)}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!product.in_stock}
+                      onClick={() => addToCart(product)}
+                      className="neon-button"
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        opacity: product.in_stock ? 1 : 0.45,
+                        cursor: product.in_stock ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      <ShoppingCart size={16} />
+                      {product.in_stock ? 'Adicionar ao Carrinho' : 'Indisponível'}
+                    </button>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: '6px',
+                        marginTop: '10px',
+                        paddingTop: '10px',
+                        borderTop: '1px solid rgba(0, 140, 255, 0.2)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleEditClick(product)}
+                        style={{
+                          flex: 1,
+                          padding: '6px',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(0, 140, 255, 0.4)',
+                          background: 'transparent',
+                          color: '#cbd5e1',
+                          cursor: 'pointer',
+                          fontSize: '12px',
+                        }}
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleStock(product)}
+                        style={{
+                          flex: 1,
+                          padding: '6px',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(0, 140, 255, 0.4)',
+                          background: 'transparent',
+                          color: 'var(--neon-cyan)',
+                          cursor: 'pointer',
+                          fontSize: '12px',
+                        }}
+                      >
+                        {product.in_stock ? 'Marcar Vendido' : 'Reativar'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </main>
+
+      <footer
+        style={{
+          borderTop: '1px solid rgba(0, 140, 255, 0.3)',
+          backgroundColor: 'rgba(3, 6, 15, 0.95)',
+          padding: '28px 20px',
+        }}
+      >
+        <div
+          style={{
+            maxWidth: '1160px',
+            margin: '0 auto',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '20px',
+            alignItems: 'center',
+            textAlign: 'center',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              gap: '20px',
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+              fontSize: '13px',
+              color: '#cbd5e1',
+            }}
+          >
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Wrench size={16} color="#00c6ff" /> Técnicos Especializados
+            </span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <CheckCircle2 size={16} color="#00c6ff" /> Serviço Garantido
+            </span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Clock size={16} color="#00c6ff" /> Atendimento Rápido
+            </span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Award size={16} color="#00c6ff" /> Garantia nos Serviços
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
+            <a
+              href="https://www.instagram.com/gn_assistenciatecnica/"
+              target="_blank"
+              rel="noreferrer"
+              style={{
+                color: '#e2e8f0',
+                textDecoration: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontSize: '14px',
+                fontWeight: 600,
+              }}
+            >
+              <Camera size={18} color="#00c6ff" />
+              @gn_assistenciatecnica
+            </a>
+          </div>
+
+          <p style={{ fontSize: '12px', color: 'var(--text-muted)', letterSpacing: '2px' }}>
+            SEMPRE COM VOCÊ · GN THEC
+          </p>
+        </div>
+      </footer>
+
+      {showCartDrawer && (
+        <div
+          onClick={() => setShowCartDrawer(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(2, 5, 14, 0.85)',
+            display: 'flex',
+            justifyContent: 'flex-end',
+            zIndex: 55,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="neon-card"
+            style={{
+              width: '100%',
+              maxWidth: '420px',
+              height: '100%',
+              borderRadius: 0,
+              padding: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              overflowY: 'auto',
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: '16px',
+                  paddingBottom: '12px',
+                  borderBottom: '1px solid rgba(0, 140, 255, 0.3)',
+                }}
+              >
+                <h2 style={{ fontSize: '19px', color: 'var(--neon-cyan)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <ShoppingCart size={20} /> Seu Carrinho ({totalCartItems})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowCartDrawer(false)}
+                  style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              {cart.length === 0 ? (
+                <p style={{ color: 'var(--text-muted)', fontSize: '14px', textAlign: 'center', padding: '40px 0' }}>
+                  Seu carrinho está vazio. Adicione produtos da vitrine para gerar e enviar o comprovante em PDF.
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {cart.map(({ product, quantity }) => (
+                    <div
+                      key={product.id}
+                      style={{
+                        padding: '12px',
+                        borderRadius: '12px',
+                        backgroundColor: '#080d1c',
+                        border: '1px solid rgba(0, 140, 255, 0.25)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                        <div>
+                          <div style={{ fontSize: '14px', fontWeight: 700 }}>{product.name}</div>
+                          <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                            Unitário: {formatCurrency(product.price)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeFromCart(product.id)}
+                          title="Remover item"
+                          style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer' }}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <button
+                            type="button"
+                            onClick={() => updateCartQuantity(product.id, -1)}
+                            style={{
+                              width: '26px',
+                              height: '26px',
+                              borderRadius: '6px',
+                              border: '1px solid rgba(0, 140, 255, 0.45)',
+                              background: 'transparent',
+                              color: '#fff',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Minus size={14} />
+                          </button>
+                          <span style={{ fontSize: '14px', fontWeight: 700, minWidth: '18px', textAlign: 'center' }}>
+                            {quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateCartQuantity(product.id, 1)}
+                            style={{
+                              width: '26px',
+                              height: '26px',
+                              borderRadius: '6px',
+                              border: '1px solid rgba(0, 140, 255, 0.45)',
+                              background: 'transparent',
+                              color: '#fff',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Plus size={14} />
+                          </button>
+                        </div>
+
+                        <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--neon-cyan)' }}>
+                          {formatCurrency(Number(product.price) * quantity)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {(cart.length > 0 || cartNotice) && (
+              <div
+                style={{
+                  borderTop: '1px solid rgba(0, 140, 255, 0.3)',
+                  paddingTop: '16px',
+                  marginTop: '16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
+                {cart.length > 0 && (
+                  <>
+                    <input
+                      type="text"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder="Seu nome (opcional, sai no comprovante)"
+                      className="neon-input"
+                    />
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '14px', color: '#cbd5e1' }}>Total da Compra</span>
+                      <span
+                        style={{
+                          fontSize: '22px',
+                          fontWeight: 900,
+                          color: '#fff',
+                          textShadow: '0 0 12px rgba(0, 198, 255, 0.45)',
+                        }}
+                      >
+                        {formatCurrency(totalCartValue)}
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                {cartNotice && (
+                  <p style={{ fontSize: '12px', color: 'var(--neon-cyan)', lineHeight: 1.4 }}>
+                    {cartNotice}
+                  </p>
+                )}
+
+                {cart.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={sendingOrderPdf}
+                    onClick={handleCheckoutCart}
+                    className="whatsapp-button"
+                    style={{ width: '100%' }}
+                  >
+                    <FileText size={18} />
+                    {sendingOrderPdf ? 'Enviando PDF...' : 'Enviar Comprovante PDF'}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {selectedProduct && (
+        <div
+          onClick={() => setSelectedProduct(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(2, 5, 14, 0.85)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            zIndex: 50,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="neon-card"
+            style={{
+              maxWidth: '480px',
+              width: '100%',
+              overflow: 'hidden',
+              position: 'relative',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setSelectedProduct(null)}
+              style={{
+                position: 'absolute',
+                top: '12px',
+                right: '12px',
+                background: 'rgba(5, 8, 20, 0.8)',
+                border: '1px solid var(--neon-cyan)',
+                color: '#fff',
+                borderRadius: '50%',
+                width: '32px',
+                height: '32px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <X size={18} />
+            </button>
+
+            <img
+              src={selectedProduct.image_url}
+              alt={selectedProduct.name}
+              style={{ width: '100%', maxHeight: '320px', objectFit: 'cover' }}
+            />
+
+            <div style={{ padding: '20px' }}>
+              <span style={{ fontSize: '12px', color: 'var(--neon-cyan)', fontWeight: 700 }}>
+                {selectedProduct.condition} {selectedProduct.compatible_model ? `· ${selectedProduct.compatible_model}` : ''}
+              </span>
+              <h2 style={{ fontSize: '22px', margin: '6px 0 10px' }}>{selectedProduct.name}</h2>
+              <p style={{ color: '#cbd5e1', fontSize: '14px', lineHeight: 1.5, marginBottom: '16px' }}>
+                {selectedProduct.description}
+              </p>
+              <div style={{ fontSize: '26px', fontWeight: 900, marginBottom: '16px' }}>
+                {formatCurrency(selectedProduct.price)}
+              </div>
+              <button
+                type="button"
+                disabled={!selectedProduct.in_stock}
+                onClick={() => {
+                  addToCart(selectedProduct);
+                  setSelectedProduct(null);
+                }}
+                className="neon-button"
+                style={{ width: '100%' }}
+              >
+                Adicionar ao Carrinho
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAdminModal && (
+        <div
+          onClick={() => setShowAdminModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(2, 5, 14, 0.88)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+            zIndex: 60,
+            overflowY: 'auto',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="neon-card"
+            style={{
+              maxWidth: '540px',
+              width: '100%',
+              padding: '24px',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '18px',
+              }}
+            >
+              <h2 style={{ fontSize: '20px', color: 'var(--neon-cyan)' }}>
+                Painel GN THEC · Teste Sem Senha
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowAdminModal(false)}
+                style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div>
+              <form
+                onSubmit={handleSaveProduct}
+                style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '24px' }}
+              >
+                <h3 style={{ fontSize: '15px', color: '#e2e8f0' }}>
+                  {editingId ? 'Editar Produto' : 'Cadastrar Novo Produto'}
+                </h3>
+
+                <input
+                  type="text"
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  placeholder="Nome do produto (ex: iPhone 12 128GB)"
+                  required
+                  className="neon-input"
+                />
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={formPrice}
+                    onChange={(e) => setFormPrice(e.target.value)}
+                    placeholder="Preço (ex: 1850.00)"
+                    required
+                    className="neon-input"
+                  />
+                  <select
+                    value={formCategory}
+                    onChange={(e) => setFormCategory(e.target.value)}
+                    className="neon-input"
+                  >
+                    {CATEGORIES.filter((c) => c.id !== 'todos').map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <select
+                    value={formCondition}
+                    onChange={(e) => setFormCondition(e.target.value)}
+                    className="neon-input"
+                  >
+                    <option value="Novo">Novo</option>
+                    <option value="Seminovo">Seminovo</option>
+                    <option value="Vitrine">Vitrine</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={formModel}
+                    onChange={(e) => setFormModel(e.target.value)}
+                    placeholder="Modelo compatível (opcional)"
+                    className="neon-input"
+                  />
+                </div>
+
+                <textarea
+                  value={formDescription}
+                  onChange={(e) => setFormDescription(e.target.value)}
+                  placeholder="Descrição (ex: saúde da bateria, garantia, detalhes...)"
+                  rows={2}
+                  className="neon-input"
+                />
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-muted)', marginBottom: '6px' }}>
+                    Foto do produto (upload direto ou cole URL abaixo):
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => setImageFile(e.target.files?.[0] || null)}
+                    style={{ color: '#cbd5e1', fontSize: '13px', marginBottom: '8px' }}
+                  />
+                  <input
+                    type="text"
+                    value={formImageUrl}
+                    onChange={(e) => setFormImageUrl(e.target.value)}
+                    placeholder="Ou cole o link da imagem (https://...)"
+                    className="neon-input"
+                  />
+                </div>
+
+                {formFeedback && (
+                  <p
+                    style={{
+                      color: formFeedback.includes('sucesso') ? 'var(--neon-cyan)' : '#f87171',
+                      fontSize: '13px',
+                    }}
+                  >
+                    {formFeedback}
+                  </p>
+                )}
+
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button type="submit" disabled={savingProduct} className="neon-button" style={{ flex: 1 }}>
+                    <Plus size={16} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
+                    {savingProduct ? 'Salvando...' : editingId ? 'Salvar Alterações' : 'Publicar Produto'}
+                  </button>
+                  {editingId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetForm();
+                        setFormFeedback('');
+                      }}
+                      className="neon-pill"
+                    >
+                      Cancelar
+                    </button>
+                  )}
+                </div>
+              </form>
+
+              <div style={{ borderTop: '1px solid rgba(0, 140, 255, 0.25)', paddingTop: '16px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '12px',
+                  }}
+                >
+                  <span style={{ fontSize: '14px', fontWeight: 700 }}>Produtos Cadastrados</span>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {products.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '8px 12px',
+                        borderRadius: '10px',
+                        backgroundColor: '#080d1c',
+                        border: '1px solid rgba(0, 140, 255, 0.2)',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '14px', fontWeight: 600 }}>{item.name}</div>
+                        <div style={{ fontSize: '12px', color: 'var(--neon-cyan)' }}>
+                          {formatCurrency(item.price)} · {item.in_stock ? 'Em estoque' : 'Vendido'}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleEditClick(item)}
+                          title="Editar"
+                          style={{ background: 'none', border: 'none', color: '#cbd5e1', cursor: 'pointer' }}
+                        >
+                          <Edit3 size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(item)}
+                          title="Excluir"
+                          style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer' }}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
