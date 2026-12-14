@@ -20,6 +20,8 @@ import {
   X,
   ShoppingCart,
   FileText,
+  LogOut,
+  KeyRound,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 
@@ -42,6 +44,9 @@ interface CartItem {
 
 const WHATSAPP_NUMBER = '5564992516779';
 const STORAGE_BUCKET = 'produtos';
+const ADMIN_AUTH_ID = 'gn_thec_vendor';
+const VENDOR_INVITE_KEY = 'GNTHEC-VENDEDOR-2026';
+const SESSION_STORAGE_KEY = 'gn_thec_admin_unlocked';
 
 const CATEGORIES = [
   { id: 'todos', label: 'Todos' },
@@ -60,6 +65,14 @@ const SERVICES = [
   { name: 'Capinhas e Películas', icon: Smartphone, filterCategory: 'capinhas' },
   { name: 'Acessórios em Geral', icon: Headphones, filterCategory: 'acessorios' },
 ];
+
+async function hashPassword(password: string): Promise<string> {
+  const encoded = new TextEncoder().encode(password.trim());
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
 
 function compressImageToBase64(file: File, maxWidth = 900): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -102,7 +115,16 @@ export function App() {
   const [customerName, setCustomerName] = useState('');
   const [cartNotice, setCartNotice] = useState('');
 
+  // Estados de acesso ADM (chave inicial -> criar senha -> login por senha)
   const [showAdminModal, setShowAdminModal] = useState(false);
+  const [authStep, setAuthStep] = useState<'loading' | 'key' | 'create_password' | 'login' | 'authenticated'>('loading');
+  const [storedPasswordHash, setStoredPasswordHash] = useState<string | null>(null);
+  const [inviteKeyInput, setInviteKeyInput] = useState('');
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [loginPasswordInput, setLoginPasswordInput] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [editingId, setEditingId] = useState<number | string | null>(null);
   const [formName, setFormName] = useState('');
@@ -119,6 +141,149 @@ export function App() {
   useEffect(() => {
     fetchProducts();
   }, []);
+
+  const loadVendorAuthState = async () => {
+    setAuthStep('loading');
+    setAuthError('');
+    setInviteKeyInput('');
+    setNewPasswordInput('');
+    setConfirmPasswordInput('');
+    setLoginPasswordInput('');
+
+    if (!supabase) {
+      setAuthError('Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY para usar o acesso ADM.');
+      setAuthStep('login');
+      return;
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('admin_auth')
+        .select('password_hash')
+        .eq('id', ADMIN_AUTH_ID)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      const hash = data?.password_hash || null;
+      setStoredPasswordHash(hash);
+
+      if (!hash) {
+        // Ainda não há senha criada: exige a chave de acesso do vendedor primeiro
+        setAuthStep('key');
+        return;
+      }
+
+      const unlocked = sessionStorage.getItem(SESSION_STORAGE_KEY) === 'true';
+      if (unlocked) {
+        setAuthStep('authenticated');
+      } else {
+        setAuthStep('login');
+      }
+    } catch (err) {
+      console.error('Erro ao consultar autenticação do vendedor:', err);
+      setAuthError('Não foi possível verificar o status da senha no Supabase.');
+      setAuthStep('login');
+    }
+  };
+
+  const handleOpenAdminModal = () => {
+    setFormFeedback('');
+    setShowAdminModal(true);
+    loadVendorAuthState();
+  };
+
+  const handleValidateInviteKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+
+    if (inviteKeyInput.trim() !== VENDOR_INVITE_KEY) {
+      setAuthError('Chave de acesso inválida. Confira a chave enviada para o vendedor.');
+      return;
+    }
+
+    setAuthStep('create_password');
+  };
+
+  const handleCreateVendorPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+
+    if (!supabase) {
+      setAuthError('Supabase não configurado.');
+      return;
+    }
+
+    if (newPasswordInput.trim().length < 4) {
+      setAuthError('Escolha uma senha com pelo menos 4 caracteres.');
+      return;
+    }
+
+    if (newPasswordInput !== confirmPasswordInput) {
+      setAuthError('As senhas não conferem. Digite novamente.');
+      return;
+    }
+
+    setAuthSubmitting(true);
+    try {
+      const hash = await hashPassword(newPasswordInput);
+      const { error } = await supabase
+        .from('admin_auth')
+        .upsert({
+          id: ADMIN_AUTH_ID,
+          password_hash: hash,
+          updated_at: new Date().toISOString(),
+        });
+
+      if (error) throw error;
+
+      setStoredPasswordHash(hash);
+      sessionStorage.setItem(SESSION_STORAGE_KEY, 'true');
+      setNewPasswordInput('');
+      setConfirmPasswordInput('');
+      setAuthStep('authenticated');
+    } catch (err) {
+      console.error('Erro ao salvar senha do vendedor:', err);
+      setAuthError('Erro ao salvar a senha no banco. Verifique a tabela admin_auth.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLoginWithPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+
+    if (!storedPasswordHash) {
+      await loadVendorAuthState();
+      return;
+    }
+
+    setAuthSubmitting(true);
+    try {
+      const enteredHash = await hashPassword(loginPasswordInput);
+      if (enteredHash !== storedPasswordHash) {
+        setAuthError('Senha incorreta.');
+        return;
+      }
+
+      sessionStorage.setItem(SESSION_STORAGE_KEY, 'true');
+      setLoginPasswordInput('');
+      setAuthStep('authenticated');
+    } catch (err) {
+      console.error('Erro ao validar senha:', err);
+      setAuthError('Erro ao validar a senha.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLockAdmin = () => {
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    setAuthStep(storedPasswordHash ? 'login' : 'key');
+    setLoginPasswordInput('');
+    setAuthError('');
+  };
 
   const fetchProducts = async () => {
     setLoading(true);
@@ -270,10 +435,15 @@ export function App() {
     setImageFile(null);
     setFormFeedback('');
     setShowAdminModal(true);
+    loadVendorAuthState();
   };
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (authStep !== 'authenticated') {
+      setFormFeedback('Faça login no painel ADM para salvar produtos.');
+      return;
+    }
     if (!supabase) {
       setFormFeedback('Configure as variáveis do Supabase antes de salvar.');
       return;
@@ -477,11 +647,8 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => {
-                setFormFeedback('');
-                setShowAdminModal(true);
-              }}
-              title="Painel de Teste"
+              onClick={handleOpenAdminModal}
+              title="Acesso ADM do Vendedor"
               style={{
                 background: 'rgba(11, 18, 36, 0.9)',
                 border: '1px solid rgba(0, 140, 255, 0.4)',
@@ -497,7 +664,7 @@ export function App() {
               }}
             >
               <Lock size={15} />
-              Painel
+              ADM
             </button>
           </div>
         </div>
@@ -712,7 +879,7 @@ export function App() {
             style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--text-muted)' }}
           >
             {products.length === 0
-              ? 'Nenhum produto cadastrado ainda. Clique em Painel no topo para adicionar o primeiro!'
+              ? 'Nenhum produto cadastrado ainda. Clique em ADM no topo para adicionar o primeiro!'
               : 'Nenhum produto encontrado com esses filtros.'}
           </div>
         ) : (
@@ -862,49 +1029,6 @@ export function App() {
                       <ShoppingCart size={16} />
                       {product.in_stock ? 'Adicionar ao Carrinho' : 'Indisponível'}
                     </button>
-
-                    <div
-                      style={{
-                        display: 'flex',
-                        gap: '6px',
-                        marginTop: '10px',
-                        paddingTop: '10px',
-                        borderTop: '1px solid rgba(0, 140, 255, 0.2)',
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleEditClick(product)}
-                        style={{
-                          flex: 1,
-                          padding: '6px',
-                          borderRadius: '8px',
-                          border: '1px solid rgba(0, 140, 255, 0.4)',
-                          background: 'transparent',
-                          color: '#cbd5e1',
-                          cursor: 'pointer',
-                          fontSize: '12px',
-                        }}
-                      >
-                        Editar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleStock(product)}
-                        style={{
-                          flex: 1,
-                          padding: '6px',
-                          borderRadius: '8px',
-                          border: '1px solid rgba(0, 140, 255, 0.4)',
-                          background: 'transparent',
-                          color: 'var(--neon-cyan)',
-                          cursor: 'pointer',
-                          fontSize: '12px',
-                        }}
-                      >
-                        {product.in_stock ? 'Marcar Vendido' : 'Reativar'}
-                      </button>
-                    </div>
                   </div>
                 </div>
               </article>
@@ -1326,197 +1450,358 @@ export function App() {
               }}
             >
               <h2 style={{ fontSize: '20px', color: 'var(--neon-cyan)' }}>
-                Painel GN THEC · Supabase
+                Acesso ADM · GN THEC
               </h2>
-              <button
-                type="button"
-                onClick={() => setShowAdminModal(false)}
-                style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}
-              >
-                <X size={20} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {authStep === 'authenticated' && (
+                  <button
+                    type="button"
+                    onClick={handleLockAdmin}
+                    title="Bloquear painel"
+                    style={{
+                      background: 'rgba(15, 23, 42, 0.9)',
+                      border: '1px solid rgba(248, 113, 113, 0.45)',
+                      color: '#fca5a5',
+                      borderRadius: '8px',
+                      padding: '5px 10px',
+                      cursor: 'pointer',
+                      fontSize: '12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                    }}
+                  >
+                    <LogOut size={14} /> Sair
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowAdminModal(false)}
+                  style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}
+                >
+                  <X size={20} />
+                </button>
+              </div>
             </div>
 
-            <div>
+            {authStep === 'loading' && (
+              <p style={{ color: 'var(--text-muted)', fontSize: '14px', padding: '20px 0' }}>
+                Verificando acesso do vendedor...
+              </p>
+            )}
+
+            {authStep === 'key' && (
               <form
-                onSubmit={handleSaveProduct}
-                style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '24px' }}
+                onSubmit={handleValidateInviteKey}
+                style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
               >
-                <h3 style={{ fontSize: '15px', color: '#e2e8f0' }}>
-                  {editingId ? 'Editar Produto' : 'Cadastrar Novo Produto'}
-                </h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#e2e8f0' }}>
+                  <KeyRound size={18} color="#00c6ff" />
+                  <span style={{ fontSize: '15px', fontWeight: 700 }}>
+                    Ativação do Vendedor
+                  </span>
+                </div>
+                <p style={{ fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                  Digite a chave de acesso exclusiva do vendedor para liberar a criação da sua senha pessoal.
+                </p>
 
                 <input
                   type="text"
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  placeholder="Nome do produto (ex: iPhone 12 128GB)"
+                  value={inviteKeyInput}
+                  onChange={(e) => setInviteKeyInput(e.target.value)}
+                  placeholder="Chave de acesso do vendedor"
                   required
                   className="neon-input"
                 />
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={formPrice}
-                    onChange={(e) => setFormPrice(e.target.value)}
-                    placeholder="Preço (ex: 1850.00)"
-                    required
-                    className="neon-input"
-                  />
-                  <select
-                    value={formCategory}
-                    onChange={(e) => setFormCategory(e.target.value)}
-                    className="neon-input"
-                  >
-                    {CATEGORIES.filter((c) => c.id !== 'todos').map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {authError && (
+                  <p style={{ color: '#f87171', fontSize: '13px' }}>{authError}</p>
+                )}
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                  <select
-                    value={formCondition}
-                    onChange={(e) => setFormCondition(e.target.value)}
-                    className="neon-input"
-                  >
-                    <option value="Novo">Novo</option>
-                    <option value="Seminovo">Seminovo</option>
-                    <option value="Vitrine">Vitrine</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={formModel}
-                    onChange={(e) => setFormModel(e.target.value)}
-                    placeholder="Modelo compatível (opcional)"
-                    className="neon-input"
-                  />
-                </div>
+                <button type="submit" className="neon-button" style={{ width: '100%' }}>
+                  Validar Chave
+                </button>
+              </form>
+            )}
 
-                <textarea
-                  value={formDescription}
-                  onChange={(e) => setFormDescription(e.target.value)}
-                  placeholder="Descrição (ex: saúde da bateria, garantia, detalhes...)"
-                  rows={2}
+            {authStep === 'create_password' && (
+              <form
+                onSubmit={handleCreateVendorPassword}
+                style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
+              >
+                <h3 style={{ fontSize: '16px', color: '#e2e8f0' }}>
+                  Crie Sua Senha de Acesso ADM
+                </h3>
+                <p style={{ fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                  Chave validada! Agora defina a senha que você usará toda vez que acessar a aba ADM.
+                </p>
+
+                <input
+                  type="password"
+                  value={newPasswordInput}
+                  onChange={(e) => setNewPasswordInput(e.target.value)}
+                  placeholder="Nova senha (mín. 4 caracteres)"
+                  required
                   className="neon-input"
                 />
 
-                <div>
-                  <label
-                    style={{
-                      display: 'block',
-                      fontSize: '12px',
-                      color: 'var(--text-muted)',
-                      marginBottom: '6px',
-                    }}
-                  >
-                    Foto do produto (upload direto ou cole URL abaixo):
-                  </label>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => setImageFile(e.target.files?.[0] || null)}
-                    style={{ color: '#cbd5e1', fontSize: '13px', marginBottom: '8px' }}
-                  />
-                  <input
-                    type="text"
-                    value={formImageUrl}
-                    onChange={(e) => setFormImageUrl(e.target.value)}
-                    placeholder="Ou cole o link da imagem (https://...)"
-                    className="neon-input"
-                  />
-                </div>
+                <input
+                  type="password"
+                  value={confirmPasswordInput}
+                  onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                  placeholder="Confirme a senha"
+                  required
+                  className="neon-input"
+                />
 
-                {formFeedback && (
-                  <p
-                    style={{
-                      color: formFeedback.includes('sucesso') ? 'var(--neon-cyan)' : '#f87171',
-                      fontSize: '13px',
-                    }}
-                  >
-                    {formFeedback}
-                  </p>
+                {authError && (
+                  <p style={{ color: '#f87171', fontSize: '13px' }}>{authError}</p>
                 )}
 
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button type="submit" disabled={savingProduct} className="neon-button" style={{ flex: 1 }}>
-                    <Plus size={16} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
-                    {savingProduct ? 'Salvando...' : editingId ? 'Salvar Alterações' : 'Publicar Produto'}
-                  </button>
-                  {editingId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        resetForm();
-                        setFormFeedback('');
-                      }}
-                      className="neon-pill"
-                    >
-                      Cancelar
-                    </button>
-                  )}
-                </div>
-              </form>
-
-              <div style={{ borderTop: '1px solid rgba(0, 140, 255, 0.25)', paddingTop: '16px' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    marginBottom: '12px',
-                  }}
+                <button
+                  type="submit"
+                  disabled={authSubmitting}
+                  className="neon-button"
+                  style={{ width: '100%' }}
                 >
-                  <span style={{ fontSize: '14px', fontWeight: 700 }}>Produtos Cadastrados</span>
-                </div>
+                  {authSubmitting ? 'Salvando senha...' : 'Salvar Senha e Entrar'}
+                </button>
+              </form>
+            )}
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {products.map((item) => (
-                    <div
-                      key={item.id}
+            {authStep === 'login' && (
+              <form
+                onSubmit={handleLoginWithPassword}
+                style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
+              >
+                <h3 style={{ fontSize: '16px', color: '#e2e8f0' }}>
+                  Digite Sua Senha ADM
+                </h3>
+                <p style={{ fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                  Esta área é restrita ao vendedor. Informe a senha cadastrada para continuar.
+                </p>
+
+                <input
+                  type="password"
+                  value={loginPasswordInput}
+                  onChange={(e) => setLoginPasswordInput(e.target.value)}
+                  placeholder="Sua senha ADM"
+                  required
+                  className="neon-input"
+                />
+
+                {authError && (
+                  <p style={{ color: '#f87171', fontSize: '13px' }}>{authError}</p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={authSubmitting}
+                  className="neon-button"
+                  style={{ width: '100%' }}
+                >
+                  {authSubmitting ? 'Entrando...' : 'Entrar na Aba ADM'}
+                </button>
+              </form>
+            )}
+
+            {authStep === 'authenticated' && (
+              <div>
+                <form
+                  onSubmit={handleSaveProduct}
+                  style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '24px' }}
+                >
+                  <h3 style={{ fontSize: '15px', color: '#e2e8f0' }}>
+                    {editingId ? 'Editar Produto' : 'Cadastrar Novo Produto'}
+                  </h3>
+
+                  <input
+                    type="text"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    placeholder="Nome do produto (ex: iPhone 12 128GB)"
+                    required
+                    className="neon-input"
+                  />
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={formPrice}
+                      onChange={(e) => setFormPrice(e.target.value)}
+                      placeholder="Preço (ex: 1850.00)"
+                      required
+                      className="neon-input"
+                    />
+                    <select
+                      value={formCategory}
+                      onChange={(e) => setFormCategory(e.target.value)}
+                      className="neon-input"
+                    >
+                      {CATEGORIES.filter((c) => c.id !== 'todos').map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <select
+                      value={formCondition}
+                      onChange={(e) => setFormCondition(e.target.value)}
+                      className="neon-input"
+                    >
+                      <option value="Novo">Novo</option>
+                      <option value="Seminovo">Seminovo</option>
+                      <option value="Vitrine">Vitrine</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={formModel}
+                      onChange={(e) => setFormModel(e.target.value)}
+                      placeholder="Modelo compatível (opcional)"
+                      className="neon-input"
+                    />
+                  </div>
+
+                  <textarea
+                    value={formDescription}
+                    onChange={(e) => setFormDescription(e.target.value)}
+                    placeholder="Descrição (ex: saúde da bateria, garantia, detalhes...)"
+                    rows={2}
+                    className="neon-input"
+                  />
+
+                  <div>
+                    <label
                       style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        padding: '8px 12px',
-                        borderRadius: '10px',
-                        backgroundColor: '#080d1c',
-                        border: '1px solid rgba(0, 140, 255, 0.2)',
+                        display: 'block',
+                        fontSize: '12px',
+                        color: 'var(--text-muted)',
+                        marginBottom: '6px',
                       }}
                     >
-                      <div>
-                        <div style={{ fontSize: '14px', fontWeight: 600 }}>{item.name}</div>
-                        <div style={{ fontSize: '12px', color: 'var(--neon-cyan)' }}>
-                          {formatCurrency(item.price)} · {item.in_stock ? 'Em estoque' : 'Vendido'}
+                      Foto do produto (upload direto ou cole URL abaixo):
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => setImageFile(e.target.files?.[0] || null)}
+                      style={{ color: '#cbd5e1', fontSize: '13px', marginBottom: '8px' }}
+                    />
+                    <input
+                      type="text"
+                      value={formImageUrl}
+                      onChange={(e) => setFormImageUrl(e.target.value)}
+                      placeholder="Ou cole o link da imagem (https://...)"
+                      className="neon-input"
+                    />
+                  </div>
+
+                  {formFeedback && (
+                    <p
+                      style={{
+                        color: formFeedback.includes('sucesso') ? 'var(--neon-cyan)' : '#f87171',
+                        fontSize: '13px',
+                      }}
+                    >
+                      {formFeedback}
+                    </p>
+                  )}
+
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button type="submit" disabled={savingProduct} className="neon-button" style={{ flex: 1 }}>
+                      <Plus size={16} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
+                      {savingProduct ? 'Salvando...' : editingId ? 'Salvar Alterações' : 'Publicar Produto'}
+                    </button>
+                    {editingId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetForm();
+                          setFormFeedback('');
+                        }}
+                        className="neon-pill"
+                      >
+                        Cancelar
+                      </button>
+                    )}
+                  </div>
+                </form>
+
+                <div style={{ borderTop: '1px solid rgba(0, 140, 255, 0.25)', paddingTop: '16px' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: '12px',
+                    }}
+                  >
+                    <span style={{ fontSize: '14px', fontWeight: 700 }}>Produtos Cadastrados</span>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {products.map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '8px 12px',
+                          borderRadius: '10px',
+                          backgroundColor: '#080d1c',
+                          border: '1px solid rgba(0, 140, 255, 0.2)',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontSize: '14px', fontWeight: 600 }}>{item.name}</div>
+                          <div style={{ fontSize: '12px', color: 'var(--neon-cyan)' }}>
+                            {formatCurrency(item.price)} · {item.in_stock ? 'Em estoque' : 'Vendido'}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStock(item)}
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: '6px',
+                              border: '1px solid rgba(0, 140, 255, 0.35)',
+                              background: 'transparent',
+                              color: 'var(--neon-cyan)',
+                              cursor: 'pointer',
+                              fontSize: '11px',
+                            }}
+                          >
+                            {item.in_stock ? 'Vendido' : 'Reativar'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEditClick(item)}
+                            title="Editar"
+                            style={{ background: 'none', border: 'none', color: '#cbd5e1', cursor: 'pointer' }}
+                          >
+                            <Edit3 size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProduct(item)}
+                            title="Excluir"
+                            style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer' }}
+                          >
+                            <Trash2 size={16} />
+                          </button>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleEditClick(item)}
-                          title="Editar"
-                          style={{ background: 'none', border: 'none', color: '#cbd5e1', cursor: 'pointer' }}
-                        >
-                          <Edit3 size={16} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteProduct(item)}
-                          title="Excluir"
-                          style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer' }}
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       )}
