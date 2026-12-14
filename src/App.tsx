@@ -21,6 +21,7 @@ import {
   ShoppingCart,
   FileText,
 } from 'lucide-react';
+import { supabase } from './supabaseClient';
 
 interface Product {
   id: number | string;
@@ -39,8 +40,8 @@ interface CartItem {
   quantity: number;
 }
 
-const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 const WHATSAPP_NUMBER = '5564992516779';
+const STORAGE_BUCKET = 'produtos';
 
 const CATEGORIES = [
   { id: 'todos', label: 'Todos' },
@@ -89,7 +90,7 @@ function compressImageToBase64(file: File, maxWidth = 900): Promise<string> {
 export function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
-  const [apiStatusError, setApiStatusError] = useState('');
+  const [dbError, setDbError] = useState('');
 
   const [selectedCategory, setSelectedCategory] = useState('todos');
   const [selectedCondition, setSelectedCondition] = useState('Todos');
@@ -100,7 +101,6 @@ export function App() {
   const [showCartDrawer, setShowCartDrawer] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [cartNotice, setCartNotice] = useState('');
-  const [sendingOrderPdf, setSendingOrderPdf] = useState(false);
 
   const [showAdminModal, setShowAdminModal] = useState(false);
 
@@ -122,31 +122,57 @@ export function App() {
 
   const fetchProducts = async () => {
     setLoading(true);
-    setApiStatusError('');
-    if (!API_URL) {
+    setDbError('');
+
+    if (!supabase) {
+      setDbError('Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY no .env ou na Vercel.');
       setProducts([]);
-      setApiStatusError('VITE_API_URL não configurada.');
       setLoading(false);
       return;
     }
 
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 12000);
-
     try {
-      const response = await fetch(`${API_URL}/api/products`, {
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error('Falha ao carregar API');
-      const data: Product[] = await response.json();
+      const { data, error } = await supabase
+        .from('products')
+        .select('*')
+        .order('id', { ascending: false });
+
+      if (error) throw error;
       setProducts(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error('Erro ao conectar na API:', err);
-      setApiStatusError(`Não foi possível conectar em ${API_URL}`);
+      console.error('Erro ao carregar produtos do Supabase:', err);
+      setDbError(
+        err instanceof Error ? err.message : 'Erro ao conectar com o Supabase.'
+      );
       setProducts([]);
     } finally {
-      window.clearTimeout(timeoutId);
       setLoading(false);
+    }
+  };
+
+  const uploadProductImage = async (file: File, fallbackUrl: string): Promise<string> => {
+    const compressedBase64 = await compressImageToBase64(file);
+    if (!supabase) return compressedBase64 || fallbackUrl;
+
+    try {
+      const ext =
+        (file.name.split('.').pop() || 'jpg')
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '') || 'jpg';
+      const filePath = `gnthec/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from(STORAGE_BUCKET)
+        .upload(filePath, file, { upsert: false });
+
+      if (uploadError) {
+        return compressedBase64 || fallbackUrl;
+      }
+
+      const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(filePath);
+      return data?.publicUrl || compressedBase64 || fallbackUrl;
+    } catch {
+      return compressedBase64 || fallbackUrl;
     }
   };
 
@@ -197,48 +223,27 @@ export function App() {
     0
   );
 
-  const handleCheckoutCart = async () => {
+  const handleSendOrderWhatsApp = () => {
     if (cart.length === 0) return;
 
-    if (!API_URL) {
-      setCartNotice('Configure VITE_API_URL para enviar o PDF automaticamente pela API.');
-      return;
-    }
+    const lines = cart.map(({ product, quantity }) => {
+      const subtotal = Number(product.price) * quantity;
+      return `• ${quantity}x ${product.name} (${formatCurrency(subtotal)})`;
+    });
 
-    setSendingOrderPdf(true);
-    setCartNotice('');
+    const msg = [
+      'Olá! Gostaria de fazer o pedido abaixo na *GN THEC*:',
+      customerName.trim() ? `Cliente: ${customerName.trim()}` : '',
+      '',
+      ...lines,
+      '',
+      `Total: *${formatCurrency(totalCartValue)}*`,
+    ]
+      .filter(Boolean)
+      .join('\n');
 
-    try {
-      const response = await fetch(`${API_URL}/api/orders/send-pdf`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customerName: customerName.trim(),
-          items: cart.map(({ product, quantity }) => ({
-            name: product.name,
-            price: Number(product.price),
-            quantity,
-          })),
-        }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setCartNotice(data.error || 'Não foi possível enviar o comprovante em PDF.');
-        return;
-      }
-
-      setCart([]);
-      setCustomerName('');
-      setCartNotice(
-        `Comprovante em PDF (${data.orderCode}) enviado automaticamente para o WhatsApp do vendedor!`
-      );
-    } catch (err) {
-      console.error(err);
-      setCartNotice('Erro de conexão ao enviar o PDF para o servidor.');
-    } finally {
-      setSendingOrderPdf(false);
-    }
+    setCartNotice('Abrindo o WhatsApp com os itens do carrinho...');
+    openWhatsApp(msg);
   };
 
   const resetForm = () => {
@@ -269,8 +274,8 @@ export function App() {
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!API_URL) {
-      setFormFeedback('Configure VITE_API_URL antes de salvar.');
+    if (!supabase) {
+      setFormFeedback('Configure as variáveis do Supabase antes de salvar.');
       return;
     }
     if (!formName.trim() || !formPrice) return;
@@ -281,7 +286,7 @@ export function App() {
     try {
       let finalImageUrl = formImageUrl.trim();
       if (imageFile) {
-        finalImageUrl = await compressImageToBase64(imageFile);
+        finalImageUrl = await uploadProductImage(imageFile, finalImageUrl);
       }
 
       const payload = {
@@ -294,33 +299,26 @@ export function App() {
         image_url: finalImageUrl,
       };
 
-      const isEditingRealProduct = editingId !== null;
-      const endpoint = isEditingRealProduct
-        ? `${API_URL}/api/products/${editingId}`
-        : `${API_URL}/api/products`;
-
-      const response = await fetch(endpoint, {
-        method: isEditingRealProduct ? 'PUT' : 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || 'Erro ao salvar produto no servidor.');
+      if (editingId !== null) {
+        const { error } = await supabase
+          .from('products')
+          .update(payload)
+          .eq('id', editingId);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase
+          .from('products')
+          .insert([{ ...payload, in_stock: true }]);
+        if (error) throw error;
       }
 
       resetForm();
-      setFormFeedback('Produto salvo com sucesso no banco Neon!');
+      setFormFeedback('Produto salvo com sucesso no Supabase!');
       await fetchProducts();
     } catch (err) {
-      console.error(err);
+      console.error('Erro ao salvar no Supabase:', err);
       setFormFeedback(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível salvar o produto. Verifique se a API está rodando.'
+        err instanceof Error ? err.message : 'Não foi possível salvar o produto no Supabase.'
       );
     } finally {
       setSavingProduct(false);
@@ -328,35 +326,33 @@ export function App() {
   };
 
   const handleToggleStock = async (product: Product) => {
-    if (!API_URL) return;
+    if (!supabase) return;
 
     try {
-      await fetch(`${API_URL}/api/products/${product.id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ in_stock: !product.in_stock }),
-      });
-
+      const { error } = await supabase
+        .from('products')
+        .update({ in_stock: !product.in_stock })
+        .eq('id', product.id);
+      if (error) throw error;
       await fetchProducts();
     } catch (err) {
-      console.error(err);
+      console.error('Erro ao atualizar estoque:', err);
     }
   };
 
   const handleDeleteProduct = async (product: Product) => {
-    if (!API_URL) return;
+    if (!supabase) return;
     if (!window.confirm(`Excluir "${product.name}"?`)) return;
 
     try {
-      await fetch(`${API_URL}/api/products/${product.id}`, {
-        method: 'DELETE',
-      });
-
+      const { error } = await supabase
+        .from('products')
+        .delete()
+        .eq('id', product.id);
+      if (error) throw error;
       await fetchProducts();
     } catch (err) {
-      console.error(err);
+      console.error('Erro ao excluir produto:', err);
     }
   };
 
@@ -690,7 +686,7 @@ export function App() {
           </div>
         </div>
 
-        {apiStatusError && (
+        {dbError && (
           <div
             style={{
               marginBottom: '16px',
@@ -702,7 +698,7 @@ export function App() {
               fontSize: '13px',
             }}
           >
-            {apiStatusError}
+            {dbError}
           </div>
         )}
 
@@ -959,7 +955,15 @@ export function App() {
             </span>
           </div>
 
-          <div style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
+          <div
+            style={{
+              display: 'flex',
+              gap: '16px',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+            }}
+          >
             <a
               href="https://www.instagram.com/gn_assistenciatecnica/"
               target="_blank"
@@ -1023,7 +1027,15 @@ export function App() {
                   borderBottom: '1px solid rgba(0, 140, 255, 0.3)',
                 }}
               >
-                <h2 style={{ fontSize: '19px', color: 'var(--neon-cyan)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <h2
+                  style={{
+                    fontSize: '19px',
+                    color: 'var(--neon-cyan)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                  }}
+                >
                   <ShoppingCart size={20} /> Seu Carrinho ({totalCartItems})
                 </h2>
                 <button
@@ -1036,8 +1048,15 @@ export function App() {
               </div>
 
               {cart.length === 0 ? (
-                <p style={{ color: 'var(--text-muted)', fontSize: '14px', textAlign: 'center', padding: '40px 0' }}>
-                  Seu carrinho está vazio. Adicione produtos da vitrine para gerar e enviar o comprovante em PDF.
+                <p
+                  style={{
+                    color: 'var(--text-muted)',
+                    fontSize: '14px',
+                    textAlign: 'center',
+                    padding: '40px 0',
+                  }}
+                >
+                  Seu carrinho está vazio. Adicione produtos da vitrine para enviar o pedido no WhatsApp.
                 </p>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -1091,7 +1110,14 @@ export function App() {
                           >
                             <Minus size={14} />
                           </button>
-                          <span style={{ fontSize: '14px', fontWeight: 700, minWidth: '18px', textAlign: 'center' }}>
+                          <span
+                            style={{
+                              fontSize: '14px',
+                              fontWeight: 700,
+                              minWidth: '18px',
+                              textAlign: 'center',
+                            }}
+                          >
                             {quantity}
                           </span>
                           <button
@@ -1141,7 +1167,7 @@ export function App() {
                       type="text"
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="Seu nome (opcional, sai no comprovante)"
+                      placeholder="Seu nome (opcional)"
                       className="neon-input"
                     />
 
@@ -1170,13 +1196,12 @@ export function App() {
                 {cart.length > 0 && (
                   <button
                     type="button"
-                    disabled={sendingOrderPdf}
-                    onClick={handleCheckoutCart}
+                    onClick={handleSendOrderWhatsApp}
                     className="whatsapp-button"
                     style={{ width: '100%' }}
                   >
                     <FileText size={18} />
-                    {sendingOrderPdf ? 'Enviando PDF...' : 'Enviar Comprovante PDF'}
+                    Finalizar no WhatsApp
                   </button>
                 )}
               </div>
@@ -1239,7 +1264,8 @@ export function App() {
 
             <div style={{ padding: '20px' }}>
               <span style={{ fontSize: '12px', color: 'var(--neon-cyan)', fontWeight: 700 }}>
-                {selectedProduct.condition} {selectedProduct.compatible_model ? `· ${selectedProduct.compatible_model}` : ''}
+                {selectedProduct.condition}{' '}
+                {selectedProduct.compatible_model ? `· ${selectedProduct.compatible_model}` : ''}
               </span>
               <h2 style={{ fontSize: '22px', margin: '6px 0 10px' }}>{selectedProduct.name}</h2>
               <p style={{ color: '#cbd5e1', fontSize: '14px', lineHeight: 1.5, marginBottom: '16px' }}>
@@ -1300,7 +1326,7 @@ export function App() {
               }}
             >
               <h2 style={{ fontSize: '20px', color: 'var(--neon-cyan)' }}>
-                Painel GN THEC · Teste Sem Senha
+                Painel GN THEC · Supabase
               </h2>
               <button
                 type="button"
@@ -1380,7 +1406,14 @@ export function App() {
                 />
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-muted)', marginBottom: '6px' }}>
+                  <label
+                    style={{
+                      display: 'block',
+                      fontSize: '12px',
+                      color: 'var(--text-muted)',
+                      marginBottom: '6px',
+                    }}
+                  >
                     Foto do produto (upload direto ou cole URL abaixo):
                   </label>
                   <input
