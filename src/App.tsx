@@ -45,6 +45,8 @@ interface CartItem {
 }
 
 const WHATSAPP_NUMBER = '5564992516779';
+const STORE_PHONE_DISPLAY = '(64) 99251-6779';
+const STORE_INSTAGRAM_DISPLAY = '@gn_assistenciatecnica';
 const STORAGE_BUCKET = 'produtos';
 const ADMIN_AUTH_ID = 'gn_thec_vendor';
 const VENDOR_INVITE_KEY = 'GNTHEC-VENDEDOR-2026';
@@ -115,9 +117,9 @@ export function App() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [showCartDrawer, setShowCartDrawer] = useState(false);
   const [customerName, setCustomerName] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('Pix');
   const [cartNotice, setCartNotice] = useState('');
 
-  // Estados de acesso ADM (chave inicial -> criar senha -> login por senha)
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [authStep, setAuthStep] = useState<
     'loading' | 'key' | 'create_password' | 'login' | 'authenticated'
@@ -130,12 +132,10 @@ export function App() {
   const [authError, setAuthError] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
-  // Estados de categoria no ADM
   const [newCategoryName, setNewCategoryName] = useState('');
   const [categoryFeedback, setCategoryFeedback] = useState('');
   const [savingCategory, setSavingCategory] = useState(false);
 
-  // Estados de produto no ADM
   const [editingId, setEditingId] = useState<number | string | null>(null);
   const [formName, setFormName] = useState('');
   const [formDescription, setFormDescription] = useState('');
@@ -496,45 +496,114 @@ export function App() {
     0
   );
 
-  const generateOrderPdf = (items: CartItem[], clientName: string, totalValue: number) => {
+  const generateOrderPdf = (
+    items: CartItem[],
+    clientName: string,
+    payment: string,
+    totalValue: number
+  ): string => {
     const doc = new jsPDF();
-    const now = new Date().toLocaleString('pt-BR');
+    const nowDate = new Date();
+    const datePart = nowDate.toISOString().slice(0, 10).replace(/-/g, '');
+    const randomCode = Math.floor(1000 + Math.random() * 9000);
+    const orderNumber = `PED-${datePart}-${randomCode}`;
+    const formattedDate = nowDate.toLocaleString('pt-BR');
 
-    doc.setFontSize(18);
-    doc.text('GN THEC - NOTA DO PEDIDO', 14, 20);
+    doc.setFillColor(7, 13, 28);
+    doc.rect(0, 0, 210, 34, 'F');
+    doc.setDrawColor(0, 198, 255);
+    doc.setLineWidth(0.8);
+    doc.line(0, 34, 210, 34);
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(20);
+    doc.setFont('helvetica', 'bold');
+    doc.text('GN THEC', 14, 16);
+
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(180, 225, 255);
+    doc.text(`WhatsApp: ${STORE_PHONE_DISPLAY}  |  Instagram: ${STORE_INSTAGRAM_DISPLAY}`, 14, 24);
+
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(0, 198, 255);
+    doc.text(orderNumber, 196, 16, { align: 'right' });
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(226, 232, 240);
+    doc.text(formattedDate, 196, 24, { align: 'right' });
+
+    doc.setTextColor(30, 41, 59);
+    doc.setFillColor(241, 245, 249);
+    doc.roundedRect(14, 42, 182, 22, 2, 2, 'F');
 
     doc.setFontSize(10);
-    doc.text(`Data/Hora: ${now}`, 14, 28);
-    if (clientName.trim()) {
-      doc.text(`Cliente: ${clientName.trim()}`, 14, 34);
-    }
+    doc.setFont('helvetica', 'bold');
+    doc.text('Cliente:', 18, 50);
+    doc.setFont('helvetica', 'normal');
+    doc.text(clientName.trim() || 'Não informado', 36, 50);
 
-    let y = clientName.trim() ? 46 : 40;
-    doc.setFontSize(12);
-    doc.text('Itens solicitados:', 14, y);
-    y += 8;
+    doc.setFont('helvetica', 'bold');
+    doc.text('Pagamento:', 18, 58);
+    doc.setFont('helvetica', 'normal');
+    doc.text(payment, 42, 58);
 
+    let y = 76;
     doc.setFontSize(10);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text('QTD', 14, y);
+    doc.text('ITEM', 28, y);
+    doc.text('SUBTOTAL', 196, y, { align: 'right' });
+
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.4);
+    doc.line(14, y + 3, 196, y + 3);
+    y += 10;
+
+    doc.setFont('helvetica', 'normal');
     items.forEach(({ product, quantity }) => {
-      const unitPrice = Number(product.price);
-      const subtotal = unitPrice * quantity;
-      const line = `${quantity}x ${product.name} - Unit: ${formatCurrency(unitPrice)} - Subtotal: ${formatCurrency(subtotal)}`;
-      const wrapped = doc.splitTextToSize(line, 180);
-      doc.text(wrapped, 14, y);
-      y += wrapped.length * 6 + 3;
+      if (y > 260) {
+        doc.addPage();
+        y = 20;
+      }
+
+      const subtotal = Number(product.price) * quantity;
+      const itemLabel = `${product.name}${product.compatible_model ? ` (${product.compatible_model})` : ''}`;
+      const wrappedName = doc.splitTextToSize(itemLabel, 130);
+
+      doc.text(`${quantity}x`, 14, y);
+      doc.text(wrappedName, 28, y);
+      doc.text(formatCurrency(subtotal), 196, y, { align: 'right' });
+
+      y += wrappedName.length * 5 + 4;
     });
 
-    y += 6;
-    doc.setFontSize(13);
-    doc.text(`Total: ${formatCurrency(totalValue)}`, 14, y);
+    y += 4;
+    doc.line(14, y, 196, y);
+    y += 9;
 
-    doc.save(`nota-pedido-gn-thec-${Date.now()}.pdf`);
+    doc.setFontSize(13);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(2, 6, 23);
+    doc.text('TOTAL DO PEDIDO', 14, y);
+    doc.text(formatCurrency(totalValue), 196, y, { align: 'right' });
+
+    y += 14;
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 116, 139);
+    doc.text('Obrigado pela preferência! Envie esta nota no WhatsApp para confirmar seu pedido.', 14, y);
+
+    doc.save(`${orderNumber.toLowerCase()}-gn-thec.pdf`);
+    return orderNumber;
   };
 
   const handleSendOrderWhatsApp = () => {
     if (cart.length === 0) return;
 
-    generateOrderPdf(cart, customerName, totalCartValue);
+    const orderNumber = generateOrderPdf(cart, customerName, paymentMethod, totalCartValue);
 
     const lines = cart.map(({ product, quantity }) => {
       const subtotal = Number(product.price) * quantity;
@@ -542,8 +611,9 @@ export function App() {
     });
 
     const msg = [
-      'Olá! Gostaria de fazer o pedido abaixo na *GN THEC*:',
+      `Olá! Gostaria de fazer o pedido *${orderNumber}* na *GN THEC*:`,
       customerName.trim() ? `Cliente: ${customerName.trim()}` : '',
+      `Pagamento: *${paymentMethod}*`,
       '',
       ...lines,
       '',
@@ -554,7 +624,7 @@ export function App() {
       .filter(Boolean)
       .join('\n');
 
-    setCartNotice('Nota em PDF baixada! Abrindo o WhatsApp...');
+    setCartNotice(`Nota ${orderNumber} baixada em PDF! Abrindo o WhatsApp...`);
     openWhatsApp(msg);
   };
 
@@ -1197,7 +1267,7 @@ export function App() {
               }}
             >
               <Camera size={18} color="#00c6ff" />
-              @gn_assistenciatecnica
+              {STORE_INSTAGRAM_DISPLAY}
             </a>
           </div>
 
@@ -1274,7 +1344,7 @@ export function App() {
                     padding: '40px 0',
                   }}
                 >
-                  Seu carrinho está vazio. Adicione produtos da vitrine para enviar o pedido no WhatsApp.
+                  Seu carrinho está vazio. Adicione produtos da vitrine para gerar a nota em PDF e enviar no WhatsApp.
                 </p>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -1385,9 +1455,21 @@ export function App() {
                       type="text"
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="Seu nome (opcional)"
+                      placeholder="Seu nome (opcional, sai na nota)"
                       className="neon-input"
                     />
+
+                    <select
+                      value={paymentMethod}
+                      onChange={(e) => setPaymentMethod(e.target.value)}
+                      className="neon-input"
+                      style={{ cursor: 'pointer' }}
+                    >
+                      <option value="Pix">Forma de pagamento: Pix</option>
+                      <option value="Dinheiro">Forma de pagamento: Dinheiro</option>
+                      <option value="Cartão de Crédito">Forma de pagamento: Cartão de Crédito</option>
+                      <option value="Cartão de Débito">Forma de pagamento: Cartão de Débito</option>
+                    </select>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ fontSize: '14px', color: '#cbd5e1' }}>Total da Compra</span>
@@ -1825,7 +1907,6 @@ export function App() {
                   </div>
                 </form>
 
-                {/* Gerenciar Categorias (Acrescentar ou Tirar) */}
                 <div style={{ borderTop: '1px solid rgba(0, 140, 255, 0.25)', paddingTop: '16px' }}>
                   <div
                     style={{
@@ -1915,7 +1996,6 @@ export function App() {
                   </div>
                 </div>
 
-                {/* Produtos Cadastrados */}
                 <div style={{ borderTop: '1px solid rgba(0, 140, 255, 0.25)', paddingTop: '16px' }}>
                   <div
                     style={{
