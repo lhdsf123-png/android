@@ -117,7 +117,6 @@ export function App() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [showCartDrawer, setShowCartDrawer] = useState(false);
   const [customerName, setCustomerName] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('Pix');
   const [cartNotice, setCartNotice] = useState('');
 
   const [showAdminModal, setShowAdminModal] = useState(false);
@@ -499,7 +498,6 @@ export function App() {
   const generateOrderPdf = (
     items: CartItem[],
     clientName: string,
-    payment: string,
     totalValue: number
   ): string => {
     const doc = new jsPDF();
@@ -536,20 +534,15 @@ export function App() {
 
     doc.setTextColor(30, 41, 59);
     doc.setFillColor(241, 245, 249);
-    doc.roundedRect(14, 42, 182, 22, 2, 2, 'F');
+    doc.roundedRect(14, 42, 182, 16, 2, 2, 'F');
 
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
-    doc.text('Cliente:', 18, 50);
+    doc.text('Cliente:', 18, 52);
     doc.setFont('helvetica', 'normal');
-    doc.text(clientName.trim() || 'Não informado', 36, 50);
+    doc.text(clientName.trim() || 'Não informado', 36, 52);
 
-    doc.setFont('helvetica', 'bold');
-    doc.text('Pagamento:', 18, 58);
-    doc.setFont('helvetica', 'normal');
-    doc.text(payment, 42, 58);
-
-    let y = 76;
+    let y = 70;
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(15, 23, 42);
@@ -594,7 +587,7 @@ export function App() {
     doc.setFontSize(9);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(100, 116, 139);
-    doc.text('Obrigado pela preferência! Envie esta nota no WhatsApp para confirmar seu pedido.', 14, y);
+    doc.text('Obrigado pela preferência! Envie esta nota no WhatsApp para combinar o pagamento.', 14, y);
 
     doc.save(`${orderNumber.toLowerCase()}-gn-thec.pdf`);
     return orderNumber;
@@ -603,7 +596,7 @@ export function App() {
   const handleSendOrderWhatsApp = () => {
     if (cart.length === 0) return;
 
-    const orderNumber = generateOrderPdf(cart, customerName, paymentMethod, totalCartValue);
+    const orderNumber = generateOrderPdf(cart, customerName, totalCartValue);
 
     const lines = cart.map(({ product, quantity }) => {
       const subtotal = Number(product.price) * quantity;
@@ -613,7 +606,6 @@ export function App() {
     const msg = [
       `Olá! Gostaria de fazer o pedido *${orderNumber}* na *GN THEC*:`,
       customerName.trim() ? `Cliente: ${customerName.trim()}` : '',
-      `Pagamento: *${paymentMethod}*`,
       '',
       ...lines,
       '',
@@ -1458,18 +1450,6 @@ export function App() {
                       placeholder="Seu nome (opcional, sai na nota)"
                       className="neon-input"
                     />
-
-                    <select
-                      value={paymentMethod}
-                      onChange={(e) => setPaymentMethod(e.target.value)}
-                      className="neon-input"
-                      style={{ cursor: 'pointer' }}
-                    >
-                      <option value="Pix">Forma de pagamento: Pix</option>
-                      <option value="Dinheiro">Forma de pagamento: Dinheiro</option>
-                      <option value="Cartão de Crédito">Forma de pagamento: Cartão de Crédito</option>
-                      <option value="Cartão de Débito">Forma de pagamento: Cartão de Débito</option>
-                    </select>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ fontSize: '14px', color: '#cbd5e1' }}>Total da Compra</span>
