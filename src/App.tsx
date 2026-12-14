@@ -1,11 +1,5 @@
 import { useState, useEffect } from 'react';
 import {
-  Smartphone,
-  BatteryCharging,
-  Plug,
-  ShieldCheck,
-  Headphones,
-  Wrench,
   Search,
   Lock,
   Plus,
@@ -22,6 +16,7 @@ import {
   FileText,
   LogOut,
   KeyRound,
+  Tag,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 
@@ -37,6 +32,12 @@ interface Product {
   in_stock: boolean;
 }
 
+interface CategoryItem {
+  id: number | string;
+  slug: string;
+  label: string;
+}
+
 interface CartItem {
   product: Product;
   quantity: number;
@@ -48,23 +49,22 @@ const ADMIN_AUTH_ID = 'gn_thec_vendor';
 const VENDOR_INVITE_KEY = 'GNTHEC-VENDEDOR-2026';
 const SESSION_STORAGE_KEY = 'gn_thec_admin_unlocked';
 
-const CATEGORIES = [
-  { id: 'todos', label: 'Todos' },
-  { id: 'aparelhos', label: 'Aparelhos' },
-  { id: 'capinhas', label: 'Capinhas & Películas' },
-  { id: 'carregadores', label: 'Carregadores & Cabos' },
-  { id: 'fones', label: 'Fones' },
-  { id: 'acessorios', label: 'Acessórios em Geral' },
+const DEFAULT_CATEGORIES: CategoryItem[] = [
+  { id: 'default-1', slug: 'acessorios-em-geral', label: 'Acessórios em Geral' },
+  { id: 'default-2', slug: 'capinhas', label: 'Capinhas' },
+  { id: 'default-3', slug: 'carregadores', label: 'Carregadores' },
+  { id: 'default-4', slug: 'outros', label: 'Outros' },
 ];
 
-const SERVICES = [
-  { name: 'Troca de Tela', icon: Smartphone, filterCategory: null },
-  { name: 'Troca de Bateria', icon: BatteryCharging, filterCategory: null },
-  { name: 'Conector de Carga', icon: Plug, filterCategory: null },
-  { name: 'Troca de Vidro', icon: ShieldCheck, filterCategory: null },
-  { name: 'Capinhas e Películas', icon: Smartphone, filterCategory: 'capinhas' },
-  { name: 'Acessórios em Geral', icon: Headphones, filterCategory: 'acessorios' },
-];
+function slugifyCategory(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
 
 async function hashPassword(password: string): Promise<string> {
   const encoded = new TextEncoder().encode(password.trim());
@@ -102,6 +102,7 @@ function compressImageToBase64(file: File, maxWidth = 900): Promise<string> {
 
 export function App() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>(DEFAULT_CATEGORIES);
   const [loading, setLoading] = useState(true);
   const [dbError, setDbError] = useState('');
 
@@ -117,7 +118,9 @@ export function App() {
 
   // Estados de acesso ADM (chave inicial -> criar senha -> login por senha)
   const [showAdminModal, setShowAdminModal] = useState(false);
-  const [authStep, setAuthStep] = useState<'loading' | 'key' | 'create_password' | 'login' | 'authenticated'>('loading');
+  const [authStep, setAuthStep] = useState<
+    'loading' | 'key' | 'create_password' | 'login' | 'authenticated'
+  >('loading');
   const [storedPasswordHash, setStoredPasswordHash] = useState<string | null>(null);
   const [inviteKeyInput, setInviteKeyInput] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
@@ -126,11 +129,17 @@ export function App() {
   const [authError, setAuthError] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
+  // Estados de categoria no ADM
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [categoryFeedback, setCategoryFeedback] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+
+  // Estados de produto no ADM
   const [editingId, setEditingId] = useState<number | string | null>(null);
   const [formName, setFormName] = useState('');
   const [formDescription, setFormDescription] = useState('');
   const [formPrice, setFormPrice] = useState('');
-  const [formCategory, setFormCategory] = useState('aparelhos');
+  const [formCategory, setFormCategory] = useState('acessorios-em-geral');
   const [formCondition, setFormCondition] = useState('Novo');
   const [formModel, setFormModel] = useState('');
   const [formImageUrl, setFormImageUrl] = useState('');
@@ -139,8 +148,48 @@ export function App() {
   const [formFeedback, setFormFeedback] = useState('');
 
   useEffect(() => {
-    fetchProducts();
+    fetchStoreData();
   }, []);
+
+  const fetchStoreData = async () => {
+    setLoading(true);
+    setDbError('');
+
+    if (!supabase) {
+      setDbError('Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY no .env ou na Vercel.');
+      setProducts([]);
+      setCategories(DEFAULT_CATEGORIES);
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const [productsRes, categoriesRes] = await Promise.all([
+        supabase.from('products').select('*').order('id', { ascending: false }),
+        supabase.from('categories').select('*').order('id', { ascending: true }),
+      ]);
+
+      if (productsRes.error) throw productsRes.error;
+      setProducts(Array.isArray(productsRes.data) ? productsRes.data : []);
+
+      if (!categoriesRes.error && Array.isArray(categoriesRes.data) && categoriesRes.data.length > 0) {
+        setCategories(categoriesRes.data);
+        setFormCategory((prev) =>
+          categoriesRes.data.some((c) => c.slug === prev) ? prev : categoriesRes.data[0].slug
+        );
+      } else {
+        setCategories(DEFAULT_CATEGORIES);
+      }
+    } catch (err) {
+      console.error('Erro ao carregar dados do Supabase:', err);
+      setDbError(
+        err instanceof Error ? err.message : 'Erro ao conectar com o Supabase.'
+      );
+      setProducts([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const loadVendorAuthState = async () => {
     setAuthStep('loading');
@@ -169,7 +218,6 @@ export function App() {
       setStoredPasswordHash(hash);
 
       if (!hash) {
-        // Ainda não há senha criada: exige a chave de acesso do vendedor primeiro
         setAuthStep('key');
         return;
       }
@@ -189,6 +237,7 @@ export function App() {
 
   const handleOpenAdminModal = () => {
     setFormFeedback('');
+    setCategoryFeedback('');
     setShowAdminModal(true);
     loadVendorAuthState();
   };
@@ -227,13 +276,11 @@ export function App() {
     setAuthSubmitting(true);
     try {
       const hash = await hashPassword(newPasswordInput);
-      const { error } = await supabase
-        .from('admin_auth')
-        .upsert({
-          id: ADMIN_AUTH_ID,
-          password_hash: hash,
-          updated_at: new Date().toISOString(),
-        });
+      const { error } = await supabase.from('admin_auth').upsert({
+        id: ADMIN_AUTH_ID,
+        password_hash: hash,
+        updated_at: new Date().toISOString(),
+      });
 
       if (error) throw error;
 
@@ -285,33 +332,93 @@ export function App() {
     setAuthError('');
   };
 
-  const fetchProducts = async () => {
-    setLoading(true);
-    setDbError('');
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCategoryFeedback('');
+
+    const trimmedLabel = newCategoryName.trim();
+    const slug = slugifyCategory(trimmedLabel);
+
+    if (!trimmedLabel || !slug) {
+      setCategoryFeedback('Digite um nome válido para a categoria.');
+      return;
+    }
+
+    if (
+      categories.some(
+        (c) => c.slug === slug || c.label.toLowerCase() === trimmedLabel.toLowerCase()
+      )
+    ) {
+      setCategoryFeedback('Essa categoria já existe.');
+      return;
+    }
 
     if (!supabase) {
-      setDbError('Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY no .env ou na Vercel.');
-      setProducts([]);
-      setLoading(false);
+      setCategoryFeedback('Configure o Supabase para salvar categorias.');
+      return;
+    }
+
+    setSavingCategory(true);
+    try {
+      const { data, error } = await supabase
+        .from('categories')
+        .insert([{ slug, label: trimmedLabel }])
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      const created: CategoryItem = data || { id: Date.now(), slug, label: trimmedLabel };
+      setCategories((prev) => [...prev, created]);
+      setFormCategory(created.slug);
+      setNewCategoryName('');
+      setCategoryFeedback(`Categoria "${created.label}" adicionada!`);
+    } catch (err) {
+      console.error('Erro ao adicionar categoria:', err);
+      setCategoryFeedback(
+        err instanceof Error ? err.message : 'Erro ao salvar categoria no Supabase.'
+      );
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleDeleteCategory = async (category: CategoryItem) => {
+    setCategoryFeedback('');
+    if (categories.length <= 1) {
+      setCategoryFeedback('Mantenha pelo menos uma categoria cadastrada.');
+      return;
+    }
+
+    if (!window.confirm(`Remover a categoria "${category.label}"?`)) return;
+
+    if (!supabase) {
+      setCategoryFeedback('Configure o Supabase para remover categorias.');
       return;
     }
 
     try {
-      const { data, error } = await supabase
-        .from('products')
-        .select('*')
-        .order('id', { ascending: false });
+      if (!String(category.id).startsWith('default-')) {
+        const { error } = await supabase.from('categories').delete().eq('id', category.id);
+        if (error) throw error;
+      }
 
-      if (error) throw error;
-      setProducts(Array.isArray(data) ? data : []);
+      const remaining = categories.filter((c) => c.slug !== category.slug);
+      setCategories(remaining);
+
+      if (selectedCategory === category.slug) {
+        setSelectedCategory('todos');
+      }
+      if (formCategory === category.slug && remaining[0]) {
+        setFormCategory(remaining[0].slug);
+      }
+
+      setCategoryFeedback(`Categoria "${category.label}" removida.`);
     } catch (err) {
-      console.error('Erro ao carregar produtos do Supabase:', err);
-      setDbError(
-        err instanceof Error ? err.message : 'Erro ao conectar com o Supabase.'
+      console.error('Erro ao remover categoria:', err);
+      setCategoryFeedback(
+        err instanceof Error ? err.message : 'Não foi possível remover a categoria.'
       );
-      setProducts([]);
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -416,7 +523,7 @@ export function App() {
     setFormName('');
     setFormDescription('');
     setFormPrice('');
-    setFormCategory('aparelhos');
+    setFormCategory(categories[0]?.slug || 'acessorios-em-geral');
     setFormCondition('Novo');
     setFormModel('');
     setFormImageUrl('');
@@ -428,7 +535,7 @@ export function App() {
     setFormName(product.name);
     setFormDescription(product.description || '');
     setFormPrice(String(product.price));
-    setFormCategory(product.category);
+    setFormCategory(product.category || categories[0]?.slug || 'outros');
     setFormCondition(product.condition || 'Novo');
     setFormModel(product.compatible_model || '');
     setFormImageUrl(product.image_url || '');
@@ -484,7 +591,7 @@ export function App() {
 
       resetForm();
       setFormFeedback('Produto salvo com sucesso no Supabase!');
-      await fetchProducts();
+      await fetchStoreData();
     } catch (err) {
       console.error('Erro ao salvar no Supabase:', err);
       setFormFeedback(
@@ -504,7 +611,7 @@ export function App() {
         .update({ in_stock: !product.in_stock })
         .eq('id', product.id);
       if (error) throw error;
-      await fetchProducts();
+      await fetchStoreData();
     } catch (err) {
       console.error('Erro ao atualizar estoque:', err);
     }
@@ -520,7 +627,7 @@ export function App() {
         .delete()
         .eq('id', product.id);
       if (error) throw error;
-      await fetchProducts();
+      await fetchStoreData();
     } catch (err) {
       console.error('Erro ao excluir produto:', err);
     }
@@ -675,7 +782,7 @@ export function App() {
           maxWidth: '1160px',
           width: '100%',
           margin: '0 auto',
-          padding: '44px 20px 28px',
+          padding: '44px 20px 24px',
           textAlign: 'center',
         }}
       >
@@ -694,7 +801,7 @@ export function App() {
             marginBottom: '16px',
           }}
         >
-          Assistência Técnica Especializada
+          Vitrine Oficial
         </div>
 
         <h1
@@ -716,73 +823,16 @@ export function App() {
             fontSize: '18px',
             color: '#cbd5e1',
             maxWidth: '580px',
-            margin: '0 auto 28px',
+            margin: '0 auto 24px',
           }}
         >
-          Seu celular em boas mãos! Aparelhos revisados, acessórios selecionados e manutenção rápida com garantia.
+          Acessórios em geral, capinhas, carregadores e outros itens selecionados para você.
         </p>
 
         <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
           <a href="#vitrine" className="neon-button" style={{ textDecoration: 'none' }}>
             Ver Produtos Disponíveis
           </a>
-        </div>
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-            gap: '12px',
-            marginTop: '38px',
-          }}
-        >
-          {SERVICES.map((service) => {
-            const Icon = service.icon;
-            return (
-              <button
-                key={service.name}
-                type="button"
-                onClick={() => {
-                  if (service.filterCategory) {
-                    setSelectedCategory(service.filterCategory);
-                  } else {
-                    setSearchTerm(service.name);
-                  }
-                  document.getElementById('vitrine')?.scrollIntoView({ behavior: 'smooth' });
-                }}
-                className="neon-card"
-                style={{
-                  padding: '16px 12px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  gap: '10px',
-                  color: '#fff',
-                  cursor: 'pointer',
-                }}
-              >
-                <div
-                  style={{
-                    width: '44px',
-                    height: '44px',
-                    borderRadius: '12px',
-                    border: '1px solid var(--neon-cyan)',
-                    boxShadow: '0 0 12px rgba(0, 198, 255, 0.35)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: 'var(--neon-cyan)',
-                    backgroundColor: 'rgba(0, 123, 255, 0.12)',
-                  }}
-                >
-                  <Icon size={22} />
-                </div>
-                <span style={{ fontSize: '13px', fontWeight: 700, textAlign: 'center' }}>
-                  {service.name}
-                </span>
-              </button>
-            );
-          })}
         </div>
       </section>
 
@@ -792,7 +842,7 @@ export function App() {
           maxWidth: '1160px',
           width: '100%',
           margin: '0 auto',
-          padding: '24px 20px 60px',
+          padding: '16px 20px 60px',
           flex: 1,
         }}
       >
@@ -820,7 +870,7 @@ export function App() {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Buscar aparelho, modelo, capinha, cabo..."
+                placeholder="Buscar produto, modelo, capinha, carregador..."
                 className="neon-input"
                 style={{ paddingLeft: '38px' }}
               />
@@ -840,12 +890,19 @@ export function App() {
           </div>
 
           <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
-            {CATEGORIES.map((cat) => (
+            <button
+              type="button"
+              onClick={() => setSelectedCategory('todos')}
+              className={`neon-pill ${selectedCategory === 'todos' ? 'active' : ''}`}
+            >
+              Todos
+            </button>
+            {categories.map((cat) => (
               <button
-                key={cat.id}
+                key={cat.slug}
                 type="button"
-                onClick={() => setSelectedCategory(cat.id)}
-                className={`neon-pill ${selectedCategory === cat.id ? 'active' : ''}`}
+                onClick={() => setSelectedCategory(cat.slug)}
+                className={`neon-pill ${selectedCategory === cat.slug ? 'active' : ''}`}
               >
                 {cat.label}
               </button>
@@ -1066,16 +1123,13 @@ export function App() {
             }}
           >
             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Wrench size={16} color="#00c6ff" /> Técnicos Especializados
-            </span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <CheckCircle2 size={16} color="#00c6ff" /> Serviço Garantido
+              <CheckCircle2 size={16} color="#00c6ff" /> Produtos Selecionados
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <Clock size={16} color="#00c6ff" /> Atendimento Rápido
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Award size={16} color="#00c6ff" /> Garantia nos Serviços
+              <Award size={16} color="#00c6ff" /> Garantia GN THEC
             </span>
           </div>
 
@@ -1434,7 +1488,7 @@ export function App() {
             onClick={(e) => e.stopPropagation()}
             className="neon-card"
             style={{
-              maxWidth: '540px',
+              maxWidth: '560px',
               width: '100%',
               padding: '24px',
               maxHeight: '90vh',
@@ -1606,10 +1660,10 @@ export function App() {
             )}
 
             {authStep === 'authenticated' && (
-              <div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
                 <form
                   onSubmit={handleSaveProduct}
-                  style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '24px' }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}
                 >
                   <h3 style={{ fontSize: '15px', color: '#e2e8f0' }}>
                     {editingId ? 'Editar Produto' : 'Cadastrar Novo Produto'}
@@ -1619,7 +1673,7 @@ export function App() {
                     type="text"
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
-                    placeholder="Nome do produto (ex: iPhone 12 128GB)"
+                    placeholder="Nome do produto (ex: Capinha MagSafe iPhone 15)"
                     required
                     className="neon-input"
                   />
@@ -1630,7 +1684,7 @@ export function App() {
                       step="0.01"
                       value={formPrice}
                       onChange={(e) => setFormPrice(e.target.value)}
-                      placeholder="Preço (ex: 1850.00)"
+                      placeholder="Preço (ex: 49.90)"
                       required
                       className="neon-input"
                     />
@@ -1639,8 +1693,8 @@ export function App() {
                       onChange={(e) => setFormCategory(e.target.value)}
                       className="neon-input"
                     >
-                      {CATEGORIES.filter((c) => c.id !== 'todos').map((cat) => (
-                        <option key={cat.id} value={cat.id}>
+                      {categories.map((cat) => (
+                        <option key={cat.slug} value={cat.slug}>
                           {cat.label}
                         </option>
                       ))}
@@ -1669,7 +1723,7 @@ export function App() {
                   <textarea
                     value={formDescription}
                     onChange={(e) => setFormDescription(e.target.value)}
-                    placeholder="Descrição (ex: saúde da bateria, garantia, detalhes...)"
+                    placeholder="Descrição (detalhes, cor, compatibilidade...)"
                     rows={2}
                     className="neon-input"
                   />
@@ -1731,6 +1785,97 @@ export function App() {
                   </div>
                 </form>
 
+                {/* Gerenciar Categorias (Acrescentar ou Tirar) */}
+                <div style={{ borderTop: '1px solid rgba(0, 140, 255, 0.25)', paddingTop: '16px' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      marginBottom: '10px',
+                    }}
+                  >
+                    <Tag size={15} color="#00c6ff" />
+                    <span style={{ fontSize: '14px', fontWeight: 700 }}>
+                      Gerenciar Categorias
+                    </span>
+                  </div>
+
+                  <form
+                    onSubmit={handleAddCategory}
+                    style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}
+                  >
+                    <input
+                      type="text"
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                      placeholder="Nova categoria (ex: Películas, Fones)"
+                      className="neon-input"
+                      style={{ flex: 1 }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingCategory}
+                      className="neon-button"
+                      style={{ padding: '8px 14px', whiteSpace: 'nowrap' }}
+                    >
+                      {savingCategory ? 'Adicionando...' : 'Adicionar'}
+                    </button>
+                  </form>
+
+                  {categoryFeedback && (
+                    <p
+                      style={{
+                        color: categoryFeedback.includes('adicionada') || categoryFeedback.includes('removida')
+                          ? 'var(--neon-cyan)'
+                          : '#f87171',
+                        fontSize: '12px',
+                        marginBottom: '10px',
+                      }}
+                    >
+                      {categoryFeedback}
+                    </p>
+                  )}
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    {categories.map((cat) => (
+                      <div
+                        key={cat.slug}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          padding: '6px 10px',
+                          borderRadius: '999px',
+                          backgroundColor: '#080d1c',
+                          border: '1px solid rgba(0, 140, 255, 0.35)',
+                          fontSize: '12px',
+                          color: '#e2e8f0',
+                        }}
+                      >
+                        <span>{cat.label}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCategory(cat)}
+                          title={`Remover ${cat.label}`}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: '#f87171',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            padding: 0,
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Produtos Cadastrados */}
                 <div style={{ borderTop: '1px solid rgba(0, 140, 255, 0.25)', paddingTop: '16px' }}>
                   <div
                     style={{
