@@ -110,7 +110,6 @@ export function App() {
   const [dbError, setDbError] = useState('');
 
   const [selectedCategory, setSelectedCategory] = useState('todos');
-  const [selectedCondition, setSelectedCondition] = useState('Todos');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
@@ -737,16 +736,13 @@ export function App() {
 
   const filteredProducts = products.filter((product) => {
     const matchCategory = selectedCategory === 'todos' || product.category === selectedCategory;
-    const matchCondition =
-      selectedCondition === 'Todos' ||
-      product.condition?.toLowerCase() === selectedCondition.toLowerCase();
     const query = searchTerm.toLowerCase();
     const matchSearch =
       product.name.toLowerCase().includes(query) ||
       (product.compatible_model || '').toLowerCase().includes(query) ||
       (product.description || '').toLowerCase().includes(query);
 
-    return matchCategory && matchCondition && matchSearch;
+    return matchCategory && matchSearch;
   });
 
   return (
@@ -956,39 +952,25 @@ export function App() {
             marginBottom: '26px',
           }}
         >
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            <div style={{ position: 'relative', flex: '1 1 260px' }}>
-              <Search
-                size={18}
-                style={{
-                  position: 'absolute',
-                  left: '12px',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: 'var(--neon-cyan)',
-                }}
-              />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Buscar produto, modelo, capinha, carregador..."
-                className="neon-input"
-                style={{ paddingLeft: '38px' }}
-              />
-            </div>
-
-            <select
-              value={selectedCondition}
-              onChange={(e) => setSelectedCondition(e.target.value)}
+          <div style={{ position: 'relative', width: '100%' }}>
+            <Search
+              size={18}
+              style={{
+                position: 'absolute',
+                left: '12px',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: 'var(--neon-cyan)',
+              }}
+            />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Buscar produto, modelo, capinha, carregador..."
               className="neon-input"
-              style={{ width: 'auto', minWidth: '150px', cursor: 'pointer' }}
-            >
-              <option value="Todos">Condição: Todas</option>
-              <option value="Novo">Novo</option>
-              <option value="Seminovo">Seminovo</option>
-              <option value="Vitrine">Vitrine</option>
-            </select>
+              style={{ paddingLeft: '38px' }}
+            />
           </div>
 
           <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
@@ -1078,23 +1060,6 @@ export function App() {
                     alt={product.name}
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   />
-
-                  <span
-                    style={{
-                      position: 'absolute',
-                      top: '10px',
-                      left: '10px',
-                      backgroundColor: 'rgba(5, 8, 20, 0.85)',
-                      border: '1px solid var(--neon-cyan)',
-                      color: 'var(--neon-cyan)',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      padding: '4px 10px',
-                      borderRadius: '999px',
-                    }}
-                  >
-                    {product.condition}
-                  </span>
 
                   {!product.in_stock && (
                     <div
@@ -1543,10 +1508,11 @@ export function App() {
             />
 
             <div style={{ padding: '20px' }}>
-              <span style={{ fontSize: '12px', color: 'var(--neon-cyan)', fontWeight: 700 }}>
-                {selectedProduct.condition}{' '}
-                {selectedProduct.compatible_model ? `· ${selectedProduct.compatible_model}` : ''}
-              </span>
+              {selectedProduct.compatible_model && (
+                <span style={{ fontSize: '12px', color: 'var(--neon-cyan)', fontWeight: 700 }}>
+                  {selectedProduct.compatible_model}
+                </span>
+              )}
               <h2 style={{ fontSize: '22px', margin: '6px 0 10px' }}>{selectedProduct.name}</h2>
               <p style={{ color: '#cbd5e1', fontSize: '14px', lineHeight: 1.5, marginBottom: '16px' }}>
                 {selectedProduct.description}
