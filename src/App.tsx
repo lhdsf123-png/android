@@ -155,7 +155,10 @@ export function App() {
     if (!supabase) return compressedBase64 || fallbackUrl;
 
     try {
-      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+      const ext =
+        (file.name.split('.').pop() || 'jpg')
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '') || 'jpg';
       const filePath = `gnthec/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
       const { error: uploadError } = await supabase.storage
@@ -952,7 +955,15 @@ export function App() {
             </span>
           </div>
 
-          <div style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
+          <div
+            style={{
+              display: 'flex',
+              gap: '16px',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+            }}
+          >
             <a
               href="https://www.instagram.com/gn_assistenciatecnica/"
               target="_blank"
@@ -1016,7 +1027,15 @@ export function App() {
                   borderBottom: '1px solid rgba(0, 140, 255, 0.3)',
                 }}
               >
-                <h2 style={{ fontSize: '19px', color: 'var(--neon-cyan)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <h2
+                  style={{
+                    fontSize: '19px',
+                    color: 'var(--neon-cyan)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                  }}
+                >
                   <ShoppingCart size={20} /> Seu Carrinho ({totalCartItems})
                 </h2>
                 <button
@@ -1029,7 +1048,14 @@ export function App() {
               </div>
 
               {cart.length === 0 ? (
-                <p style={{ color: 'var(--text-muted)', fontSize: '14px', textAlign: 'center', padding: '40px 0' }}>
+                <p
+                  style={{
+                    color: 'var(--text-muted)',
+                    fontSize: '14px',
+                    textAlign: 'center',
+                    padding: '40px 0',
+                  }}
+                >
                   Seu carrinho está vazio. Adicione produtos da vitrine para enviar o pedido no WhatsApp.
                 </p>
               ) : (
@@ -1084,7 +1110,14 @@ export function App() {
                           >
                             <Minus size={14} />
                           </button>
-                          <span style={{ fontSize: '14px', fontWeight: 700, minWidth: '18px', textAlign: 'center' }}>
+                          <span
+                            style={{
+                              fontSize: '14px',
+                              fontWeight: 700,
+                              minWidth: '18px',
+                              textAlign: 'center',
+                            }}
+                          >
                             {quantity}
                           </span>
                           <button
@@ -1231,7 +1264,8 @@ export function App() {
 
             <div style={{ padding: '20px' }}>
               <span style={{ fontSize: '12px', color: 'var(--neon-cyan)', fontWeight: 700 }}>
-                {selectedProduct.condition} {selectedProduct.compatible_model ? `· ${selectedProduct.compatible_model}` : ''}
+                {selectedProduct.condition}{' '}
+                {selectedProduct.compatible_model ? `· ${selectedProduct.compatible_model}` : ''}
               </span>
               <h2 style={{ fontSize: '22px', margin: '6px 0 10px' }}>{selectedProduct.name}</h2>
               <p style={{ color: '#cbd5e1', fontSize: '14px', lineHeight: 1.5, marginBottom: '16px' }}>
@@ -1372,7 +1406,14 @@ export function App() {
                 />
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-muted)', marginBottom: '6px' }}>
+                  <label
+                    style={{
+                      display: 'block',
+                      fontSize: '12px',
+                      color: 'var(--text-muted)',
+                      marginBottom: '6px',
+                    }}
+                  >
                     Foto do produto (upload direto ou cole URL abaixo):
                   </label>
                   <input
