@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { jsPDF } from 'jspdf';
 import {
   Search,
   Lock,
@@ -495,8 +496,45 @@ export function App() {
     0
   );
 
+  const generateOrderPdf = (items: CartItem[], clientName: string, totalValue: number) => {
+    const doc = new jsPDF();
+    const now = new Date().toLocaleString('pt-BR');
+
+    doc.setFontSize(18);
+    doc.text('GN THEC - NOTA DO PEDIDO', 14, 20);
+
+    doc.setFontSize(10);
+    doc.text(`Data/Hora: ${now}`, 14, 28);
+    if (clientName.trim()) {
+      doc.text(`Cliente: ${clientName.trim()}`, 14, 34);
+    }
+
+    let y = clientName.trim() ? 46 : 40;
+    doc.setFontSize(12);
+    doc.text('Itens solicitados:', 14, y);
+    y += 8;
+
+    doc.setFontSize(10);
+    items.forEach(({ product, quantity }) => {
+      const unitPrice = Number(product.price);
+      const subtotal = unitPrice * quantity;
+      const line = `${quantity}x ${product.name} - Unit: ${formatCurrency(unitPrice)} - Subtotal: ${formatCurrency(subtotal)}`;
+      const wrapped = doc.splitTextToSize(line, 180);
+      doc.text(wrapped, 14, y);
+      y += wrapped.length * 6 + 3;
+    });
+
+    y += 6;
+    doc.setFontSize(13);
+    doc.text(`Total: ${formatCurrency(totalValue)}`, 14, y);
+
+    doc.save(`nota-pedido-gn-thec-${Date.now()}.pdf`);
+  };
+
   const handleSendOrderWhatsApp = () => {
     if (cart.length === 0) return;
+
+    generateOrderPdf(cart, customerName, totalCartValue);
 
     const lines = cart.map(({ product, quantity }) => {
       const subtotal = Number(product.price) * quantity;
@@ -510,11 +548,13 @@ export function App() {
       ...lines,
       '',
       `Total: *${formatCurrency(totalCartValue)}*`,
+      '',
+      '_(A nota do pedido foi gerada em PDF no meu aparelho para envio.)_',
     ]
       .filter(Boolean)
       .join('\n');
 
-    setCartNotice('Abrindo o WhatsApp com os itens do carrinho...');
+    setCartNotice('Nota em PDF baixada! Abrindo o WhatsApp...');
     openWhatsApp(msg);
   };
 
@@ -1379,7 +1419,7 @@ export function App() {
                     style={{ width: '100%' }}
                   >
                     <FileText size={18} />
-                    Finalizar no WhatsApp
+                    Gerar PDF e Enviar no WhatsApp
                   </button>
                 )}
               </div>
